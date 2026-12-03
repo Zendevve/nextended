@@ -1,0 +1,1253 @@
+(function (root) {
+  'use strict';
+
+  const NC = (root.NexusCore = root.NexusCore || {});
+  NC.Modules = NC.Modules || {};
+
+  const GRAPHQL_ENDPOINT = 'https://api-router.nexusmods.com/graphql';
+
+  let mounted = false;
+  let activeRouteKey = null;
+  let activeController = null;
+
+  function getCfg() {
+    return NC.Storage.getCachedConfig();
+  }
+
+  function findCollectionMountPoint() {
+    return (
+      document.querySelector('#mainContent > div > div.relative > div.next-container') ||
+      document.querySelector('#mainContent .next-container') ||
+      document.querySelector('main .next-container') ||
+      document.querySelector('#mainContent')
+    );
+  }
+
+  async function graphqlQuery(operationName, query, variables) {
+    const res = await fetch(GRAPHQL_ENDPOINT, {
+      method: 'POST',
+      mode: 'cors',
+      credentials: 'include',
+      referrer: location.href,
+      referrerPolicy: 'strict-origin-when-cross-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ operationName, query, variables }),
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json?.data || null;
+  }
+
+  async function fetchCollectionRevisionMods(slug, revision = null) {
+    const data = await graphqlQuery(
+      'CollectionRevisionMods',
+      'query CollectionRevisionMods ($revision: Int, $slug: String!, $viewAdultContent: Boolean) { collectionRevision (revision: $revision, slug: $slug, viewAdultContent: $viewAdultContent) { externalResources { id, name, resourceType, resourceUrl }, modFiles { fileId, optional, file { fileId, name, uri, size, version, date, mod { adult, modId, name, version, game { domainName, id } } } } } }',
+      { slug, viewAdultContent: true, revision }
+    );
+    const rev = data?.collectionRevision;
+    if (!rev || !Array.isArray(rev.modFiles)) return null;
+
+    rev.modFiles = rev.modFiles
+      .filter((m) => m?.file?.mod?.game)
+      .map((modFile) => {
+        modFile.file.url = `https://www.nexusmods.com/${modFile.file.mod.game.domainName}/mods/${modFile.file.mod.modId}?tab=files&file_id=${modFile.file.fileId}`;
+        return modFile;
+      });
+
+    return rev;
+  }
+
+  async function fetchCollectionRevisionsList(domainName, slug) {
+    const data = await graphqlQuery(
+      'CollectionRevisions',
+      'query CollectionRevisions ($domainName: String, $slug: String!) { collection (domainName: $domainName, slug: $slug) { revisions { adultContent, createdAt, discardedAt, id, latest, revisionNumber, revisionStatus, totalSize, modCount } } }',
+      { domainName, slug }
+    );
+    return data?.collection?.revisions || null;
+  }
+
+  class CollectionController {
+    constructor(gameDomain, collectionSlug, revisionNumber = null) {
+      this.gameDomain = gameDomain;
+      this.collectionSlug = collectionSlug;
+      this.revisionNumber = revisionNumber;
+
+      this.mods = { all: [], mandatory: [], optional: [] };
+      this.destroyed = false;
+
+      // Queue state
+      this.status = 'idle'; // 'idle' | 'downloading' | 'paused' | 'stopped' | 'finished'
+      this.totalCount = 0;
+      this.completedCount = 0;
+      this.skipPause = false;
+      this.skipTo = false;
+      this.skipToIndex = 0;
+
+      // Active modals & cleanup references
+      this.openModals = new Set();
+      this.docClickHandlers = [];
+
+      this.root = document.createElement('section');
+      this.root.className = 'nc-col-panel';
+      this.root.setAttribute('data-nc-ui', 'collection');
+      this.root.setAttribute('data-nc-injected', 'collection');
+      this.root.innerHTML = `
+        <div class="nc-col-loading">
+          <span class="nc-spinner"></span>
+          <span>NexusCore — Loading collection manifest...</span>
+        </div>
+      `;
+    }
+
+    async init() {
+      const rev = await fetchCollectionRevisionMods(this.collectionSlug, this.revisionNumber);
+      if (this.destroyed) return;
+
+      if (!rev) {
+        this.root.innerHTML = `
+          <div class="nc-col-error-box">
+            <span>NexusCore: Unable to fetch collection mod list.</span>
+            <button type="button" class="nc-btn nc-btn--ghost" id="ncColRetryBtn">Retry</button>
+          </div>
+        `;
+        this.root.querySelector('#ncColRetryBtn')?.addEventListener('click', () => this.init());
+        return;
+      }
+
+      const sorted = rev.modFiles.sort((a, b) =>
+        a.file.mod.name.localeCompare(b.file.mod.name)
+      );
+      const mandatory = sorted.filter((m) => !m.optional);
+      const optional = sorted.filter((m) => m.optional);
+      this.mods = {
+        all: [...mandatory, ...optional],
+        mandatory,
+        optional,
+      };
+
+      this.renderShell();
+    }
+
+    renderShell() {
+      const cfg = getCfg().collectionDownloader;
+      const esc = NC.DOM.escapeHtml;
+      const totalSizeKB = this.mods.all.reduce((acc, m) => acc + (Number(m.file.size) || 0), 0);
+
+      this.root.innerHTML = `
+        <div class="nc-col-header">
+          <div class="nc-col-title-group">
+            <span class="nc-col-badge">NEXUSCORE</span>
+            <span class="nc-col-heading">Collection Batch Downloader</span>
+            <span class="nc-col-meta">${this.mods.all.length} mods · ${esc(NC.DOM.formatSizeKB(totalSizeKB))}</span>
+          </div>
+          <div class="nc-col-header-actions">
+            <button type="button" class="nc-btn nc-btn--ghost" id="ncImportDownloadedBtn" title="Select files from your local downloads folder to mark already-downloaded mods">
+              Import Downloaded
+            </button>
+            <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncImportInfoBtn" title="How importing works">?</button>
+          </div>
+        </div>
+
+        <div class="nc-col-controls" id="ncColControls">
+          <div class="nc-segmented" role="radiogroup" aria-label="Download Method">
+            <label class="nc-segmented__opt">
+              <input type="radio" name="ncColMethod" value="vortex" ${cfg.downloadMethod === 'vortex' ? 'checked' : ''}>
+              <span>Mod Manager (Vortex / MO2)</span>
+            </label>
+            <label class="nc-segmented__opt">
+              <input type="radio" name="ncColMethod" value="browser" ${cfg.downloadMethod === 'browser' ? 'checked' : ''}>
+              <span>Browser Direct</span>
+            </label>
+          </div>
+
+          <div class="nc-split-btn">
+            <button type="button" class="nc-btn nc-btn--primary nc-split-btn__main" id="ncDownloadAllBtn">
+              <span>Download All Mods</span>
+              <span class="nc-pill">${this.mods.all.length}</span>
+            </button>
+            <div class="nc-dropdown">
+              <button type="button" class="nc-btn nc-btn--primary nc-split-btn__caret" id="ncColMenuBtn" aria-haspopup="true" aria-expanded="false">▾</button>
+              <div class="nc-dropdown__menu nc-hidden" id="ncColMenu">
+                <button type="button" class="nc-dropdown__item" id="ncDlMandatoryBtn">
+                  <span>Download Mandatory Only</span>
+                  <span class="nc-pill nc-pill--muted">${this.mods.mandatory.length}</span>
+                </button>
+                <button type="button" class="nc-dropdown__item" id="ncDlOptionalBtn">
+                  <span>Download Optional Only</span>
+                  <span class="nc-pill nc-pill--muted">${this.mods.optional.length}</span>
+                </button>
+                <div class="nc-dropdown__sep"></div>
+                <button type="button" class="nc-dropdown__item" id="ncSelectModsBtn">
+                  <span>Select Specific Mods...</span>
+                </button>
+                <button type="button" class="nc-dropdown__item" id="ncUpdateRevBtn">
+                  <span>Update Collection (Revision Diff)...</span>
+                </button>
+                <div class="nc-dropdown__sep"></div>
+                <button type="button" class="nc-dropdown__item nc-dropdown__item--danger" id="ncClearColHistoryBtn">
+                  <span>Clear Saved Progress History</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="nc-col-progress nc-hidden" id="ncColProgressArea">
+          <div class="nc-progress-row">
+            <div class="nc-progress-bar">
+              <div class="nc-progress-bar__fill" id="ncProgressFill" style="width:0%"></div>
+              <div class="nc-progress-bar__overlay">
+                <span id="ncProgressPct">0%</span>
+                <span id="ncProgressStatus">Downloading...</span>
+                <span id="ncProgressFrac">0/0</span>
+              </div>
+            </div>
+            <div class="nc-progress-actions">
+              <button type="button" class="nc-btn nc-btn--primary" id="ncPlayPauseBtn" title="Pause / Resume">❚❚</button>
+              <button type="button" class="nc-btn nc-btn--danger" id="ncStopBtn" title="Stop queue">■</button>
+            </div>
+          </div>
+
+          <div class="nc-progress-toolbar">
+            <div class="nc-inline-inputs">
+              <label class="nc-field" title="Estimated download speed (MB/s) used solely to pace pauses between mods — does not throttle actual speed.">
+                <span>Est. Speed (MB/s)</span>
+                <input type="number" id="ncDlSpeedInput" min="0.1" step="0.1" value="${esc(cfg.downloadSpeedMbps)}">
+              </label>
+              <label class="nc-field" title="Base delay in seconds between downloads. Set to 0 to disable pacing pause.">
+                <span>Extra Pause (s)</span>
+                <input type="number" id="ncExtraPauseInput" min="0" step="1" value="${esc(cfg.extraPauseSeconds)}">
+              </label>
+            </div>
+            <div class="nc-inline-actions">
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncSkipPauseBtn">Skip Pause</button>
+              <input type="number" class="nc-index-input" id="ncSkipIndexInput" min="1" placeholder="Index">
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncSkipToIndexBtn">Skip To</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="nc-col-logs">
+          <button type="button" class="nc-logs-toggle" id="ncToggleLogsBtn">
+            ${cfg.autoExpandLogs ? 'Hide Logs' : 'Show Logs'}
+          </button>
+          <div class="nc-logs-box ${cfg.autoExpandLogs ? '' : 'nc-hidden'}" id="ncLogsBox"></div>
+        </div>
+      `;
+
+      this.bindShellEvents();
+    }
+
+    bindShellEvents() {
+      const $ = (sel) => this.root.querySelector(sel);
+
+      this.controlsEl = $('#ncColControls');
+      this.progressAreaEl = $('#ncColProgressArea');
+      this.progressFillEl = $('#ncProgressFill');
+      this.progressPctEl = $('#ncProgressPct');
+      this.progressStatusEl = $('#ncProgressStatus');
+      this.progressFracEl = $('#ncProgressFrac');
+      this.playPauseBtn = $('#ncPlayPauseBtn');
+      this.logsBoxEl = $('#ncLogsBox');
+      this.toggleLogsBtn = $('#ncToggleLogsBtn');
+
+      // Method radios
+      this.root.querySelectorAll('input[name="ncColMethod"]').forEach((radio) => {
+        radio.addEventListener('change', () => {
+          NC.Storage.patchConfig((c) => {
+            c.collectionDownloader.downloadMethod = radio.value;
+          });
+        });
+      });
+
+      // Dropdown menu
+      const menuBtn = $('#ncColMenuBtn');
+      const menu = $('#ncColMenu');
+      menuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isHidden = menu.classList.toggle('nc-hidden');
+        menuBtn.setAttribute('aria-expanded', String(!isHidden));
+      });
+      const closeMenuOnOutside = (e) => {
+        if (!menu.contains(e.target) && !menuBtn.contains(e.target)) {
+          menu.classList.add('nc-hidden');
+          menuBtn.setAttribute('aria-expanded', 'false');
+        }
+      };
+      document.addEventListener('click', closeMenuOnOutside);
+      this.docClickHandlers.push(closeMenuOnOutside);
+
+      // Action buttons
+      $('#ncDownloadAllBtn').addEventListener('click', () => this.downloadQueue(this.mods.all, 'all'));
+      $('#ncDlMandatoryBtn').addEventListener('click', () => {
+        menu.classList.add('nc-hidden');
+        this.downloadQueue(this.mods.mandatory, 'mandatory');
+      });
+      $('#ncDlOptionalBtn').addEventListener('click', () => {
+        menu.classList.add('nc-hidden');
+        this.downloadQueue(this.mods.optional, 'optional');
+      });
+      $('#ncSelectModsBtn').addEventListener('click', () => {
+        menu.classList.add('nc-hidden');
+        this.openSelectModsModal();
+      });
+      $('#ncUpdateRevBtn').addEventListener('click', () => {
+        menu.classList.add('nc-hidden');
+        this.openUpdateRevisionModal();
+      });
+      $('#ncClearColHistoryBtn').addEventListener('click', async () => {
+        menu.classList.add('nc-hidden');
+        const history = await NC.Storage.getCollectionHistory();
+        if (history[this.gameDomain]?.[this.collectionSlug]) {
+          delete history[this.gameDomain][this.collectionSlug];
+          await NC.Storage.saveCollectionHistory(history);
+        }
+        NC.Logger.toast('Cleared saved download history for this collection.', 'info');
+      });
+
+      // Import downloaded mods
+      $('#ncImportDownloadedBtn').addEventListener('click', () => this.importDownloadedFolder());
+      $('#ncImportInfoBtn').addEventListener('click', () => {
+        NC.Logger.toast(
+          `Select archives from your downloads folder (e.g. AppData\\Roaming\\Vortex\\downloads\\${this.gameDomain}) to skip already-downloaded mods.`,
+          'info',
+          8000
+        );
+      });
+
+      // Queue toolbar
+      this.playPauseBtn.addEventListener('click', () => {
+        if (this.status === 'downloading') {
+          this.setQueueStatus('paused');
+        } else if (this.status === 'paused') {
+          this.setQueueStatus('downloading');
+        }
+      });
+      $('#ncStopBtn').addEventListener('click', () => this.setQueueStatus('stopped'));
+
+      $('#ncDlSpeedInput').addEventListener('change', (e) => {
+        const val = parseFloat(e.target.value);
+        if (Number.isFinite(val) && val > 0) {
+          NC.Storage.patchConfig((c) => {
+            c.collectionDownloader.downloadSpeedMbps = val;
+          });
+        }
+      });
+
+      $('#ncExtraPauseInput').addEventListener('change', (e) => {
+        const val = parseInt(e.target.value, 10);
+        if (Number.isFinite(val) && val >= 0) {
+          NC.Storage.patchConfig((c) => {
+            c.collectionDownloader.extraPauseSeconds = val;
+          });
+        }
+      });
+
+      $('#ncSkipPauseBtn').addEventListener('click', () => {
+        this.skipPause = true;
+        if (this.status === 'paused') this.setQueueStatus('downloading');
+      });
+
+      $('#ncSkipToIndexBtn').addEventListener('click', () => {
+        const idx = parseInt($('#ncSkipIndexInput').value, 10);
+        if (Number.isInteger(idx) && idx > this.completedCount && idx <= this.totalCount) {
+          this.skipTo = true;
+          this.skipToIndex = idx;
+          if (this.status === 'paused') this.setQueueStatus('downloading');
+        }
+      });
+
+      // Log toggle (fixes original NDC undefined logContainer bug!)
+      this.toggleLogsBtn.addEventListener('click', () => {
+        const hidden = this.logsBoxEl.classList.toggle('nc-hidden');
+        this.toggleLogsBtn.textContent = hidden ? 'Show Logs' : 'Hide Logs';
+        NC.Storage.patchConfig((c) => {
+          c.collectionDownloader.autoExpandLogs = !hidden;
+        });
+      });
+    }
+
+    syncConfigToUI() {
+      if (!this.root) return;
+      const cfg = getCfg().collectionDownloader;
+      this.root.querySelectorAll('input[name="ncColMethod"]').forEach((r) => {
+        r.checked = r.value === cfg.downloadMethod;
+      });
+      const speedEl = this.root.querySelector('#ncDlSpeedInput');
+      const pauseEl = this.root.querySelector('#ncExtraPauseInput');
+      if (speedEl && document.activeElement !== speedEl) speedEl.value = cfg.downloadSpeedMbps;
+      if (pauseEl && document.activeElement !== pauseEl) pauseEl.value = cfg.extraPauseSeconds;
+    }
+
+    log(html, level = 'normal') {
+      if (!this.logsBoxEl) return null;
+      const row = document.createElement('div');
+      row.className = `nc-log-row nc-log-row--${level}`;
+      const ts = new Date().toLocaleTimeString();
+      row.innerHTML = `<span class="nc-log-ts">[${ts}]</span><span class="nc-log-msg">${html}</span>`;
+      this.logsBoxEl.appendChild(row);
+      this.logsBoxEl.scrollTop = this.logsBoxEl.scrollHeight;
+      return row;
+    }
+
+    setQueueStatus(nextStatus) {
+      this.status = nextStatus;
+      const labels = {
+        downloading: 'Downloading...',
+        paused: 'Paused',
+        finished: 'Finished',
+        stopped: 'Stopped',
+        idle: 'Idle',
+      };
+      if (this.progressStatusEl) this.progressStatusEl.textContent = labels[nextStatus] || nextStatus;
+      if (this.playPauseBtn) this.playPauseBtn.textContent = nextStatus === 'paused' ? '▶' : '❚❚';
+    }
+
+    updateProgressUI() {
+      const pct = this.totalCount > 0 ? ((this.completedCount / this.totalCount) * 100).toFixed(1) : '0.0';
+      if (this.progressFillEl) this.progressFillEl.style.width = `${pct}%`;
+      if (this.progressPctEl) this.progressPctEl.textContent = `${pct}%`;
+      if (this.progressFracEl) this.progressFracEl.textContent = `${this.completedCount}/${this.totalCount}`;
+    }
+
+    importDownloadedFolder() {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.multiple = true;
+      input.addEventListener('change', async () => {
+        const files = Array.from(input.files || []);
+        if (!files.length) return;
+
+        const matched = this.mods.all.filter((mod) =>
+          files.some((f) => mod.file.uri && f.name.includes(mod.file.uri))
+        );
+        const unmatchedCount = files.filter(
+          (f) => !matched.some((mod) => mod.file.uri && f.name.includes(mod.file.uri))
+        ).length;
+
+        const history = await NC.Storage.getCollectionHistory();
+        history[this.gameDomain] ??= {};
+        history[this.gameDomain][this.collectionSlug] ??= {};
+        const colHist = history[this.gameDomain][this.collectionSlug];
+
+        colHist.all = [...new Set(matched.map((m) => m.fileId))];
+        colHist.mandatory = [...new Set(matched.filter((m) => !m.optional).map((m) => m.fileId))];
+        colHist.optional = [...new Set(matched.filter((m) => m.optional).map((m) => m.fileId))];
+
+        await NC.Storage.saveCollectionHistory(history);
+
+        this.log(
+          `Imported <strong>${matched.length}</strong> already-downloaded mods into history (${unmatchedCount} unmatched local files).`,
+          'info'
+        );
+        NC.Logger.toast(`Imported ${matched.length} mods to skip history.`, 'info');
+      });
+      input.click();
+    }
+
+    async waitWithControls(totalSeconds, messageFn) {
+      if (totalSeconds <= 0) return;
+      let logRow = null;
+      const deadline = Date.now() + totalSeconds * 1000;
+
+      await new Promise((resolve) => {
+        const timer = setInterval(() => {
+          if (this.destroyed || this.status === 'stopped' || this.skipPause || this.skipTo) {
+            this.skipPause = false;
+            clearInterval(timer);
+            logRow?.remove();
+            resolve();
+            return;
+          }
+          if (this.status === 'paused') return;
+
+          const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+          const mins = Math.floor(remaining / 60);
+          const secs = remaining % 60;
+          const msg = messageFn(mins, secs);
+          if (!logRow) {
+            logRow = this.log(msg, 'info');
+          } else {
+            const msgNode = logRow.querySelector('.nc-log-msg');
+            if (msgNode) msgNode.textContent = msg;
+          }
+
+          if (Date.now() >= deadline) {
+            clearInterval(timer);
+            logRow?.remove();
+            resolve();
+          }
+        }, 200);
+      });
+    }
+
+    async downloadQueue(mods, tier = null) {
+      if (!mods || !mods.length) {
+        NC.Logger.toast('No mods selected to download.', 'info');
+        return;
+      }
+
+      const cfg = getCfg().collectionDownloader;
+      const isNMM = cfg.downloadMethod === 'vortex';
+
+      // History check & optional resume
+      let history = null;
+      if (tier !== null) {
+        history = await NC.Storage.getCollectionHistory();
+        history[this.gameDomain] ??= {};
+        history[this.gameDomain][this.collectionSlug] ??= {};
+        history[this.gameDomain][this.collectionSlug][tier] ??= [];
+
+        const prevCount = history[this.gameDomain][this.collectionSlug][tier].length;
+        if (prevCount > 0) {
+          const skipExisting = window.confirm(
+            `NexusCore: You already downloaded ${prevCount} of ${mods.length} mods in this tier.\n\nOK = Skip already downloaded mods\nCancel = Reset history and re-download all`
+          );
+          if (!skipExisting) {
+            history[this.gameDomain][this.collectionSlug][tier] = [];
+            await NC.Storage.saveCollectionHistory(history);
+          }
+        }
+      }
+
+      this.totalCount = mods.length;
+      this.completedCount = 0;
+      this.skipPause = false;
+      this.skipTo = false;
+      this.skipToIndex = 0;
+
+      this.controlsEl.classList.add('nc-hidden');
+      this.progressAreaEl.classList.remove('nc-hidden');
+      this.setQueueStatus('downloading');
+      this.updateProgressUI();
+      this.log(`Started batch download (${mods.length} mods · ${isNMM ? 'Mod Manager' : 'Browser Direct'}).`, 'info');
+
+      let rateState = await NC.Storage.getRateLimitState();
+      const failedMods = [];
+      let forceStop = false;
+      const esc = NC.DOM.escapeHtml;
+
+      for (let index = 0; index < mods.length; index++) {
+        if (this.destroyed || this.status === 'stopped') {
+          this.log('Download queue stopped.', 'info');
+          break;
+        }
+
+        // Wait while paused before dispatching next request
+        while (this.status === 'paused' && !this.destroyed) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        if (this.destroyed || this.status === 'stopped') break;
+
+        const mod = mods[index];
+        const label = `${String(index + 1).padStart(String(mods.length).length, '0')}/${mods.length}`;
+
+        // Reset 5-minute window counter if idle > 5 min
+        if (Date.now() - rateState.updatedAt > 5 * 60 * 1000) {
+          rateState.count = 0;
+          await NC.Storage.saveRateLimitState(rateState);
+        }
+
+        // Already in history
+        if (tier !== null && history[this.gameDomain][this.collectionSlug][tier].includes(mod.fileId)) {
+          this.log(`[${label}] Skipped (already downloaded): <a href="${esc(mod.file.url)}" target="_blank">${esc(mod.file.name)}</a>`);
+          this.completedCount++;
+          this.updateProgressUI();
+          continue;
+        }
+
+        // Skip-to-index jump
+        if (this.skipTo) {
+          if (this.skipToIndex - 1 > index) {
+            this.log(`[${label}] Skipping: <a href="${esc(mod.file.url)}" target="_blank">${esc(mod.file.name)}</a>`);
+            this.completedCount++;
+            this.updateProgressUI();
+            if (this.skipToIndex - 1 === index + 1) this.skipTo = false;
+            continue;
+          }
+          this.skipTo = false;
+        }
+
+        const latestColCfg = getCfg().collectionDownloader;
+        const { url, reason, rawText } = await NC.Resolver.resolveCollectionMod(
+          mod,
+          isNMM,
+          latestColCfg.bypassAdsCookie
+        );
+
+        if (!url) {
+          const row = this.log(
+            `[${label}] Failed: <a href="${esc(mod.file.url)}" target="_blank">${esc(mod.file.name)}</a> <button type="button" class="nc-log-copy" title="Copy raw response">Copy Debug</button>`,
+            'error'
+          );
+          row?.querySelector('.nc-log-copy')?.addEventListener('click', () => {
+            navigator.clipboard?.writeText(rawText || '').then(() => {
+              NC.Logger.toast('Raw server response copied to clipboard.', 'info');
+            });
+          });
+
+          if (reason === 'not-logged-in') {
+            this.log(
+              'You are not logged in to Nexus Mods. <a href="https://users.nexusmods.com/auth/continue?client_id=nexus&redirect_uri=https://www.nexusmods.com/oauth/callback&response_type=code" target="_blank">Log in</a> and restart.',
+              'error'
+            );
+            forceStop = true;
+          } else if (reason === 'cloudflare') {
+            this.log(
+              `Rate-limited by Cloudflare. <a href="${esc(mod.file.url)}" target="_blank">Open mod page to clear verification</a>, then resume.`,
+              'error'
+            );
+            forceStop = true;
+          } else if (reason === 'suspended') {
+            this.log(
+              'Nexus Mods temporarily suspended requests for 10 minutes due to high request volume. Stopping queue.',
+              'error'
+            );
+            forceStop = true;
+          } else {
+            failedMods.push(mod);
+          }
+        } else {
+          const sizeLabel = NC.DOM.formatSizeKB(mod.file.size);
+          if (isNMM) {
+            this.log(
+              `[${label}] Sent to Mod Manager: <a href="${esc(mod.file.url)}" target="_blank">${esc(mod.file.name)}</a> <span class="nc-log-dim">(${esc(sizeLabel)})</span>`
+            );
+            location.assign(url);
+          } else {
+            this.log(
+              `[${label}] Downloading: <a href="${esc(mod.file.url)}" target="_blank">${esc(mod.file.name)}</a> <span class="nc-log-dim">(${esc(sizeLabel)})</span>`
+            );
+            const filename = NC.DOM.sanitizeFilename(mod.file.uri || mod.file.name);
+            const dlRes = await NC.Network.downloadFile(url, filename);
+            if (!dlRes?.ok) {
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = filename;
+              a.click();
+            }
+          }
+
+          this.completedCount++;
+          this.updateProgressUI();
+
+          if (history && tier !== null) {
+            history[this.gameDomain][this.collectionSlug][tier] = [
+              ...new Set([...history[this.gameDomain][this.collectionSlug][tier], mod.fileId]),
+            ];
+            await NC.Storage.saveCollectionHistory(history);
+          }
+
+          rateState.count += 1;
+          rateState.updatedAt = Date.now();
+          await NC.Storage.saveRateLimitState(rateState);
+        }
+
+        if (forceStop) {
+          NC.Logger.playErrorTone();
+          this.log('Queue halted due to a critical server/auth error.', 'error');
+          break;
+        }
+
+        // Cooldown & pacing before next mod
+        if (index < mods.length - 1 && !this.destroyed && this.status !== 'stopped') {
+          const liveCfg = getCfg().collectionDownloader;
+
+          if (rateState.count >= liveCfg.rateLimitThreshold) {
+            this.log(
+              `Reached ${liveCfg.rateLimitThreshold} downloads. Cooling down for ${Math.round(liveCfg.rateLimitCooldownSec / 60)} min to avoid Nexus temporary rate-limit bans...`,
+              'info'
+            );
+            await this.waitWithControls(
+              liveCfg.rateLimitCooldownSec,
+              (m, s) => `Rate-limit cooldown: ${m}m ${s}s remaining...`
+            );
+            rateState.count = 0;
+            rateState.updatedAt = Date.now();
+            await NC.Storage.saveRateLimitState(rateState);
+          }
+
+          const pauseSec =
+            liveCfg.extraPauseSeconds === 0
+              ? 0
+              : Math.round((Number(mod.file.size) || 0) / 1024 / Math.max(0.1, liveCfg.downloadSpeedMbps)) +
+                liveCfg.extraPauseSeconds;
+
+          if (pauseSec > 0) {
+            await this.waitWithControls(
+              pauseSec,
+              (m, s) => `Waiting ${m}m ${s}s before next download...`
+            );
+          }
+        }
+      }
+
+      if (history && tier !== null && this.completedCount === this.totalCount && failedMods.length === 0) {
+        history[this.gameDomain][this.collectionSlug][tier] = [];
+        await NC.Storage.saveCollectionHistory(history);
+      }
+
+      if (failedMods.length > 0) {
+        this.log(`Completed with ${failedMods.length} failed mod(s):`, 'error');
+        failedMods.forEach((m) => {
+          this.log(`• <a href="${esc(m.file.url)}" target="_blank">${esc(m.file.name)}</a>`, 'error');
+        });
+      }
+
+      if (!this.destroyed) {
+        this.setQueueStatus('finished');
+        this.progressAreaEl.classList.add('nc-hidden');
+        this.controlsEl.classList.remove('nc-hidden');
+        this.log('Batch download finished.', 'info');
+      }
+    }
+
+    registerModal(backdrop, cleanupExtra = null) {
+      const close = () => {
+        backdrop.remove();
+        document.removeEventListener('keydown', onKey);
+        if (cleanupExtra) cleanupExtra();
+        this.openModals.delete(close);
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape') close();
+      };
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) close();
+      });
+      document.addEventListener('keydown', onKey);
+      this.openModals.add(close);
+      document.body.appendChild(backdrop);
+      return close;
+    }
+
+    openSelectModsModal() {
+      const esc = NC.DOM.escapeHtml;
+      const backdrop = document.createElement('div');
+      backdrop.className = 'nc-modal-backdrop';
+      backdrop.setAttribute('data-nc-ui', 'collection-modal');
+
+      backdrop.innerHTML = `
+        <div class="nc-modal nc-modal--wide">
+          <div class="nc-modal__header">
+            <h3>Select Mods to Download</h3>
+            <div class="nc-modal__header-right">
+              <span class="nc-pill" id="ncSelectedCount">0 selected</span>
+              <div class="nc-dropdown">
+                <button type="button" class="nc-btn nc-btn--ghost" id="ncSelMenuBtn">Actions ▾</button>
+                <div class="nc-dropdown__menu nc-hidden" id="ncSelMenu">
+                  <button type="button" class="nc-dropdown__item" id="ncSelAll">Select All</button>
+                  <button type="button" class="nc-dropdown__item" id="ncSelNone">Deselect All</button>
+                  <button type="button" class="nc-dropdown__item" id="ncSelInvert">Invert Selection</button>
+                  <div class="nc-dropdown__sep"></div>
+                  <button type="button" class="nc-dropdown__item" id="ncSelExport">Export Selection (.json)</button>
+                  <button type="button" class="nc-dropdown__item" id="ncSelImport">Import Selection (.json)</button>
+                  <button type="button" class="nc-dropdown__item" id="ncSelMissing">Select Missing (Compare Folder)</button>
+                </div>
+              </div>
+              <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncSelCloseX">×</button>
+            </div>
+          </div>
+
+          <div class="nc-modal__filters">
+            <input type="search" id="ncSelSearch" class="nc-input" placeholder="Search mod or file name...">
+            <select id="ncSelSort" class="nc-select">
+              <option value="mod_asc">Mod Name (A → Z)</option>
+              <option value="mod_desc">Mod Name (Z → A)</option>
+              <option value="file_asc">File Name (A → Z)</option>
+              <option value="file_desc">File Name (Z → A)</option>
+              <option value="size_asc">Size (Smallest first)</option>
+              <option value="size_desc">Size (Largest first)</option>
+            </select>
+          </div>
+
+          <div class="nc-table-head">
+            <span class="nc-col-idx">#</span>
+            <span class="nc-col-name">Mod</span>
+            <span class="nc-col-file">File</span>
+            <span class="nc-col-size">Size</span>
+            <span class="nc-col-req">Type</span>
+          </div>
+          <div class="nc-table-body" id="ncSelList"></div>
+
+          <div class="nc-modal__footer">
+            <span class="nc-hint">Tip: Hold Shift + Click to select a range.</span>
+            <div class="nc-modal__footer-btns">
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncSelCancel">Cancel</button>
+              <button type="button" class="nc-btn nc-btn--primary" id="ncSelStart">Download Selected</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const $ = (s) => backdrop.querySelector(s);
+      const selectedIds = new Set();
+      let currentView = [...this.mods.all];
+      let lastClickedIdx = null;
+
+      const menuBtn = $('#ncSelMenuBtn');
+      const menu = $('#ncSelMenu');
+      const onDocClick = (e) => {
+        if (!menu.contains(e.target) && !menuBtn.contains(e.target)) {
+          menu.classList.add('nc-hidden');
+        }
+      };
+      document.addEventListener('click', onDocClick);
+
+      const close = this.registerModal(backdrop, () => {
+        document.removeEventListener('click', onDocClick);
+      });
+
+      const updateCount = () => {
+        $('#ncSelectedCount').textContent = `${selectedIds.size} selected`;
+      };
+
+      const applyFilterAndSort = () => {
+        const query = $('#ncSelSearch').value.trim().toLowerCase();
+        const sortBy = $('#ncSelSort').value;
+
+        let list = this.mods.all.filter((m) => {
+          if (!query) return true;
+          return (
+            m.file.mod.name.toLowerCase().includes(query) ||
+            m.file.name.toLowerCase().includes(query)
+          );
+        });
+
+        const comparators = {
+          mod_asc: (a, b) => a.file.mod.name.localeCompare(b.file.mod.name),
+          mod_desc: (a, b) => b.file.mod.name.localeCompare(a.file.mod.name),
+          file_asc: (a, b) => a.file.name.localeCompare(b.file.name),
+          file_desc: (a, b) => b.file.name.localeCompare(a.file.name),
+          size_asc: (a, b) => (a.file.size || 0) - (b.file.size || 0),
+          size_desc: (a, b) => (b.file.size || 0) - (a.file.size || 0),
+        };
+        list.sort(comparators[sortBy] || comparators.mod_asc);
+        currentView = list;
+        lastClickedIdx = null;
+        renderRows();
+      };
+
+      const renderRows = () => {
+        const listEl = $('#ncSelList');
+        listEl.innerHTML = '';
+        const frag = document.createDocumentFragment();
+
+        currentView.forEach((mod, idx) => {
+          const fid = mod.file.fileId;
+          const isChecked = selectedIds.has(fid);
+          const row = document.createElement('div');
+          row.className = `nc-table-row${isChecked ? ' nc-table-row--selected' : ''}`;
+          row.innerHTML = `
+            <span class="nc-col-idx">#${idx + 1}</span>
+            <span class="nc-col-name">${esc(mod.file.mod.name)}</span>
+            <span class="nc-col-file">${esc(mod.file.name)}</span>
+            <span class="nc-col-size">${esc(NC.DOM.formatSizeKB(mod.file.size))}</span>
+            <span class="nc-col-req"><span class="nc-tag ${mod.optional ? 'nc-tag--muted' : 'nc-tag--solid'}">${mod.optional ? 'Optional' : 'Mandatory'}</span></span>
+          `;
+
+          row.addEventListener('click', (ev) => {
+            const targetState = !selectedIds.has(fid);
+            if (ev.shiftKey && lastClickedIdx !== null) {
+              const start = Math.min(lastClickedIdx, idx);
+              const end = Math.max(lastClickedIdx, idx);
+              for (let i = start; i <= end; i++) {
+                const rangeFid = currentView[i].file.fileId;
+                if (targetState) selectedIds.add(rangeFid);
+                else selectedIds.delete(rangeFid);
+              }
+              renderRows();
+            } else {
+              if (targetState) selectedIds.add(fid);
+              else selectedIds.delete(fid);
+              row.classList.toggle('nc-table-row--selected', targetState);
+            }
+            lastClickedIdx = idx;
+            updateCount();
+          });
+
+          frag.appendChild(row);
+        });
+
+        listEl.appendChild(frag);
+        updateCount();
+      };
+
+      menuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        menu.classList.toggle('nc-hidden');
+      });
+
+      $('#ncSelAll').addEventListener('click', () => {
+        currentView.forEach((m) => selectedIds.add(m.file.fileId));
+        menu.classList.add('nc-hidden');
+        renderRows();
+      });
+
+      $('#ncSelNone').addEventListener('click', () => {
+        currentView.forEach((m) => selectedIds.delete(m.file.fileId));
+        menu.classList.add('nc-hidden');
+        renderRows();
+      });
+
+      $('#ncSelInvert').addEventListener('click', () => {
+        currentView.forEach((m) => {
+          const fid = m.file.fileId;
+          if (selectedIds.has(fid)) selectedIds.delete(fid);
+          else selectedIds.add(fid);
+        });
+        menu.classList.add('nc-hidden');
+        renderRows();
+      });
+
+      $('#ncSelExport').addEventListener('click', () => {
+        menu.classList.add('nc-hidden');
+        const chosen = this.mods.all.filter((m) => selectedIds.has(m.file.fileId));
+        if (!chosen.length) {
+          NC.Logger.toast('Select at least one mod to export.', 'info');
+          return;
+        }
+        const blob = new Blob([JSON.stringify(chosen, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `nexuscore_selection_${this.gameDomain}_${this.collectionSlug}_${Date.now()}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      $('#ncSelImport').addEventListener('click', () => {
+        menu.classList.add('nc-hidden');
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.json';
+        input.addEventListener('change', () => {
+          const file = input.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            try {
+              const arr = JSON.parse(String(reader.result || '[]'));
+              if (!Array.isArray(arr)) throw new Error('Invalid JSON');
+              const validIds = new Set(this.mods.all.map((m) => m.file.fileId));
+              let added = 0;
+              arr.forEach((item) => {
+                const id = item?.file?.fileId ?? item?.fileId;
+                if (validIds.has(id)) {
+                  selectedIds.add(id);
+                  added++;
+                }
+              });
+              renderRows();
+              NC.Logger.toast(`Imported ${added} selected mod(s).`, 'info');
+            } catch {
+              NC.Logger.toast('Failed to parse selection JSON file.', 'error');
+            }
+          };
+          reader.readAsText(file);
+        });
+        input.click();
+      });
+
+      // Fixed version of Select Missing (compare against local folder)
+      $('#ncSelMissing').addEventListener('click', () => {
+        menu.classList.add('nc-hidden');
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.multiple = true;
+        input.addEventListener('change', () => {
+          const localFiles = Array.from(input.files || []);
+          const alreadyHave = new Set(
+            this.mods.all
+              .filter((m) => localFiles.some((f) => m.file.uri && f.name.includes(m.file.uri)))
+              .map((m) => m.file.fileId)
+          );
+          selectedIds.clear();
+          const missing = this.mods.all.filter((m) => !alreadyHave.has(m.file.fileId));
+          missing.forEach((m) => selectedIds.add(m.file.fileId));
+          renderRows();
+          NC.Logger.toast(
+            missing.length === 0
+              ? 'All mods in this collection are already present in your folder.'
+              : `Selected ${missing.length} missing mod(s).`,
+            'info'
+          );
+        });
+        input.click();
+      });
+
+      $('#ncSelSearch').addEventListener('input', applyFilterAndSort);
+      $('#ncSelSort').addEventListener('change', applyFilterAndSort);
+      $('#ncSelCloseX').addEventListener('click', close);
+      $('#ncSelCancel').addEventListener('click', close);
+      $('#ncSelStart').addEventListener('click', () => {
+        const chosen = this.mods.all.filter((m) => selectedIds.has(m.file.fileId));
+        if (!chosen.length) {
+          NC.Logger.toast('Select at least one mod first.', 'info');
+          return;
+        }
+        close();
+        this.downloadQueue(chosen, null);
+      });
+
+      applyFilterAndSort();
+    }
+
+    async openUpdateRevisionModal() {
+      const esc = NC.DOM.escapeHtml;
+      const backdrop = document.createElement('div');
+      backdrop.className = 'nc-modal-backdrop';
+      backdrop.setAttribute('data-nc-ui', 'collection-modal');
+
+      backdrop.innerHTML = `
+        <div class="nc-modal nc-modal--wide">
+          <div class="nc-modal__header">
+            <h3>Update Collection — Revision Diff</h3>
+            <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncUpdCloseX">×</button>
+          </div>
+          <div id="ncUpdBody" class="nc-modal__body">
+            <div class="nc-col-loading"><span class="nc-spinner"></span><span>Fetching revisions...</span></div>
+          </div>
+          <div class="nc-modal__footer">
+            <span class="nc-hint">Removed mods are listed for reference only and will not be deleted automatically.</span>
+            <div class="nc-modal__footer-btns">
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncUpdCancel">Cancel</button>
+              <button type="button" class="nc-btn nc-btn--primary nc-hidden" id="ncUpdStart">Download Updated & Added</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const $ = (s) => backdrop.querySelector(s);
+      const close = this.registerModal(backdrop);
+      $('#ncUpdCloseX').addEventListener('click', close);
+      $('#ncUpdCancel').addEventListener('click', close);
+
+      let modsToDownload = [];
+      $('#ncUpdStart').addEventListener('click', () => {
+        if (!modsToDownload.length) return;
+        close();
+        this.downloadQueue(modsToDownload, null);
+      });
+
+      const revisions = await fetchCollectionRevisionsList(this.gameDomain, this.collectionSlug);
+      if (!backdrop.isConnected) return;
+
+      if (!revisions || !revisions.length) {
+        $('#ncUpdBody').innerHTML = '<p class="nc-empty-msg">Could not load revisions for this collection.</p>';
+        return;
+      }
+
+      const optionsHtml = [
+        '<option value="">Select a revision...</option>',
+        ...revisions.map((r) => {
+          const mb = (Number(r.totalSize || 0) / (1024 * 1024)).toFixed(1);
+          const date = new Date(r.createdAt).toLocaleDateString(undefined, {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          });
+          return `<option value="${esc(r.revisionNumber)}">Rev ${esc(r.revisionNumber)} — ${esc(r.modCount)} mods · ${esc(mb)} MB · ${esc(date)}</option>`;
+        }),
+      ].join('');
+
+      $('#ncUpdBody').innerHTML = `
+        <div class="nc-diff-selectors">
+          <label class="nc-field nc-field--stack">
+            <span>Your Current Revision</span>
+            <select id="ncFromRev" class="nc-select">${optionsHtml}</select>
+          </label>
+          <label class="nc-field nc-field--stack">
+            <span>Target Revision</span>
+            <select id="ncToRev" class="nc-select">${optionsHtml}</select>
+          </label>
+        </div>
+        <div id="ncDiffResult" class="nc-diff-result"></div>
+      `;
+
+      const fromSel = $('#ncFromRev');
+      const toSel = $('#ncToRev');
+      const diffBox = $('#ncDiffResult');
+      const startBtn = $('#ncUpdStart');
+
+      const computeDiff = async () => {
+        if (!fromSel.value || !toSel.value) {
+          startBtn.classList.add('nc-hidden');
+          diffBox.innerHTML = '';
+          return;
+        }
+
+        startBtn.classList.add('nc-hidden');
+        diffBox.innerHTML = '<div class="nc-col-loading"><span class="nc-spinner"></span><span>Comparing revisions...</span></div>';
+
+        const [oldRev, newRev] = await Promise.all([
+          fetchCollectionRevisionMods(this.collectionSlug, parseInt(fromSel.value, 10)),
+          fetchCollectionRevisionMods(this.collectionSlug, parseInt(toSel.value, 10)),
+        ]);
+
+        if (!oldRev || !newRev) {
+          diffBox.innerHTML = '<p class="nc-empty-msg">Failed to fetch revision details.</p>';
+          return;
+        }
+
+        const groupByMod = (files) =>
+          files.reduce((acc, m) => {
+            const key = m.file.mod.modId;
+            (acc[key] = acc[key] || []).push(m);
+            return acc;
+          }, {});
+
+        const oldMap = groupByMod(oldRev.modFiles);
+        const newMap = groupByMod(newRev.modFiles);
+
+        const updated = [];
+        const added = [];
+        const removed = [];
+
+        for (const [modId, newFiles] of Object.entries(newMap)) {
+          const oldFiles = oldMap[modId] || [];
+          newFiles.forEach((nf) => {
+            const match = oldFiles.find(
+              (of) => of.fileId === nf.fileId || of.file.name === nf.file.name
+            );
+            if (!match) added.push(nf);
+            else if (match.file.version !== nf.file.version) updated.push(nf);
+          });
+          oldFiles.forEach((of) => {
+            const stillPresent = newFiles.some(
+              (nf) => nf.fileId === of.fileId || nf.file.name === of.file.name
+            );
+            if (!stillPresent) removed.push(of);
+          });
+        }
+
+        // Also capture mods completely removed from newMap
+        for (const [modId, oldFiles] of Object.entries(oldMap)) {
+          if (!newMap[modId]) removed.push(...oldFiles);
+        }
+
+        modsToDownload = [...added, ...updated];
+
+        const renderCol = (title, cls, items) => `
+          <div class="nc-diff-col">
+            <h4 class="${cls}">${title} <span>(${items.length})</span></h4>
+            <div class="nc-diff-list">
+              ${
+                items.length
+                  ? items
+                      .map(
+                        (m) =>
+                          `<div class="nc-diff-item">${esc(m.file.mod.name)} <span class="nc-log-dim">${esc(m.file.version || '')}</span></div>`
+                      )
+                      .join('')
+                  : '<div class="nc-diff-empty">None</div>'
+              }
+            </div>
+          </div>
+        `;
+
+        diffBox.innerHTML = `
+          <div class="nc-diff-grid">
+            ${renderCol('Updated', 'nc-diff-title--upd', updated)}
+            ${renderCol('Added', 'nc-diff-title--add', added)}
+            ${renderCol('Removed', 'nc-diff-title--rem', removed)}
+          </div>
+        `;
+
+        if (modsToDownload.length > 0) {
+          startBtn.textContent = `Download ${modsToDownload.length} Updated & Added`;
+          startBtn.classList.remove('nc-hidden');
+        }
+      };
+
+      fromSel.addEventListener('change', computeDiff);
+      toSel.addEventListener('change', computeDiff);
+    }
+
+    destroy() {
+      this.destroyed = true;
+      this.status = 'stopped';
+      for (const closeFn of [...this.openModals]) {
+        try { closeFn(); } catch {}
+      }
+      this.openModals.clear();
+      this.docClickHandlers.forEach((fn) => document.removeEventListener('click', fn));
+      this.docClickHandlers = [];
+      this.root?.remove();
+    }
+  }
+
+  function unmountActiveController() {
+    if (activeController) {
+      activeController.destroy();
+      activeController = null;
+    }
+    activeRouteKey = null;
+  }
+
+  function reconcileCollectionPanel() {
+    if (!mounted) return;
+    const route = NC.DOM.parseCollectionRoute(location.pathname);
+
+    if (!route) {
+      unmountActiveController();
+      return;
+    }
+
+    const key = `${route.gameDomain}/${route.collectionSlug}/${route.revisionNumber ?? 'latest'}`;
+    if (activeRouteKey === key && activeController) {
+      // Re-attach if Next.js hydration detached the container
+      if (!activeController.root.isConnected) {
+        const container = findCollectionMountPoint();
+        if (container) container.appendChild(activeController.root);
+      }
+      return;
+    }
+
+    const container = findCollectionMountPoint();
+    if (!container) return;
+
+    unmountActiveController();
+    activeRouteKey = key;
+    activeController = new CollectionController(
+      route.gameDomain,
+      route.collectionSlug,
+      route.revisionNumber
+    );
+    container.appendChild(activeController.root);
+    activeController.init();
+  }
+
+  NC.Modules.collectionDownloader = {
+    id: 'collectionDownloader',
+
+    mount() {
+      if (mounted) return;
+      mounted = true;
+      reconcileCollectionPanel();
+      NC.Logger.debug('CollectionDownloader', 'Mounted');
+    },
+
+    teardown() {
+      if (!mounted) return;
+      mounted = false;
+      unmountActiveController();
+      NC.Logger.debug('CollectionDownloader', 'Torn down');
+    },
+
+    onRouteChange() {
+      if (!mounted) return;
+      reconcileCollectionPanel();
+    },
+
+    onDomUpdate() {
+      if (!mounted) return;
+      reconcileCollectionPanel();
+    },
+
+    onConfigChange() {
+      if (!mounted) return;
+      activeController?.syncConfigToUI();
+    },
+  };
+})(globalThis);

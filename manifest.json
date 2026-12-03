@@ -1,0 +1,58 @@
+{
+  "manifest_version": 3,
+  "name": "NexusCore \u2014 Essential Toolkit for Nexus Mods",
+  "short_name": "NexusCore",
+  "version": "1.0.0",
+  "description": "Modular all-in-one Nexus Mods toolkit: Instant Downloads, Archive File Unlocker, and Collection Batch Downloader with zero overlap.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "NexusCore",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "permissions": [
+    "storage",
+    "downloads"
+  ],
+  "host_permissions": [
+    "https://*.nexusmods.com/*",
+    "https://*.nexus-cdn.com/*"
+  ],
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.nexusmods.com/*"
+      ],
+      "run_at": "document_idle",
+      "css": [
+        "content/styles.css"
+      ],
+      "js": [
+        "shared/defaults.js",
+        "shared/storage.js",
+        "core/logger.js",
+        "core/dom.js",
+        "core/network.js",
+        "core/resolver.js",
+        "core/router.js",
+        "modules/instant-download.js",
+        "modules/archive-unlocker.js",
+        "modules/collection-downloader.js",
+        "content/bootstrap.js"
+      ]
+    }
+  ]
+}

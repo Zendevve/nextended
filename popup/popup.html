@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NexusCore</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../icons/icon32.png" alt="NexusCore" class="brand__icon">
+        <div>
+          <div class="brand__name">NexusCore</div>
+          <div class="brand__sub" id="pageStatus">Nexus Mods Toolkit</div>
+        </div>
+      </div>
+      <label class="switch switch--master" title="Master Enable / Disable">
+        <input type="checkbox" id="masterToggle">
+        <span class="switch__track"></span>
+      </label>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab tab--active" data-tab="modules">Modules</button>
+      <button type="button" class="tab" data-tab="settings">Settings</button>
+    </nav>
+
+    <!-- MODULES TAB -->
+    <main class="panel" id="tab-modules">
+      <div class="card">
+        <div class="card__head">
+          <div>
+            <div class="card__title">Instant Download</div>
+            <div class="card__desc">Skip countdowns, auto-download, skip requirements, & error recovery.</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" data-path="modules.instantDownload">
+            <span class="switch__track"></span>
+          </label>
+        </div>
+        <div class="card__quick">
+          <label class="chip">
+            <input type="checkbox" data-path="instantDownload.autoStartDownload">
+            <span>Auto-Start</span>
+          </label>
+          <label class="chip">
+            <input type="checkbox" data-path="instantDownload.autoCloseTab">
+            <span>Auto-Close Tab</span>
+          </label>
+          <label class="chip">
+            <input type="checkbox" data-path="instantDownload.skipRequirements">
+            <span>Skip Reqs</span>
+          </label>
+          <label class="chip">
+            <input type="checkbox" data-path="instantDownload.overrideFileNames">
+            <span>Mod ID Name</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card__head">
+          <div>
+            <div class="card__title">Archive Unlocker</div>
+            <div class="card__desc">Restore archive tab links & unlock disabled/hidden archived mod files.</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" data-path="modules.archiveUnlocker">
+            <span class="switch__track"></span>
+          </label>
+        </div>
+        <div class="card__quick">
+          <label class="chip">
+            <input type="checkbox" data-path="archiveUnlocker.showArchiveFooterLink">
+            <span>Archive Shortcut</span>
+          </label>
+          <label class="chip">
+            <input type="checkbox" data-path="archiveUnlocker.forceUnlockDisabled">
+            <span>Force Disabled</span>
+          </label>
+          <label class="chip">
+            <input type="checkbox" data-path="archiveUnlocker.skipUnsafeFiles">
+            <span>Guard Unsafe</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card__head">
+          <div>
+            <div class="card__title">Collection Downloader</div>
+            <div class="card__desc">One-click batch downloads, mod selector, & revision diffing on collections.</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" data-path="modules.collectionDownloader">
+            <span class="switch__track"></span>
+          </label>
+        </div>
+        <div class="card__quick">
+          <label class="inline-select">
+            <span>Target:</span>
+            <select data-path="collectionDownloader.downloadMethod">
+              <option value="vortex">Mod Manager (NXM)</option>
+              <option value="browser">Browser Direct</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="interop-note" id="interopNote">
+        All 3 modules active — operating on shared resolver & single DOM bus.
+      </div>
+    </main>
+
+    <!-- SETTINGS TAB -->
+    <section class="panel panel--hidden" id="tab-settings">
+      <div class="group">
+        <div class="group__title">Instant Download</div>
+        <label class="row">
+          <span>Force Mod Manager buttons on manual-only files</span>
+          <input type="checkbox" data-path="instantDownload.forceModManagerDownload">
+        </label>
+        <label class="row">
+          <span>Tint buttons by status (waiting/downloading/error)</span>
+          <input type="checkbox" data-path="instantDownload.colorDownloadButtons">
+        </label>
+        <label class="row">
+          <span>Auto-recover standalone Nexus error pages</span>
+          <input type="checkbox" data-path="instantDownload.autoRecoverErrorPage">
+        </label>
+        <label class="row">
+          <span>Auto-close tab delay (ms)</span>
+          <input type="number" min="250" max="30000" step="250" data-path="instantDownload.closeTabDelay">
+        </label>
+      </div>
+
+      <div class="group">
+        <div class="group__title">Archive Unlocker</div>
+        <label class="row">
+          <span>Use popup links when Instant Download is OFF</span>
+          <input type="checkbox" data-path="archiveUnlocker.usePopupLinksWhenDirectOff">
+        </label>
+      </div>
+
+      <div class="group">
+        <div class="group__title">Collection Downloader</div>
+        <label class="row">
+          <span>Est. download speed (MB/s)</span>
+          <input type="number" min="0.1" max="1000" step="0.1" data-path="collectionDownloader.downloadSpeedMbps">
+        </label>
+        <label class="row">
+          <span>Extra pause between mods (sec)</span>
+          <input type="number" min="0" max="600" step="1" data-path="collectionDownloader.extraPauseSeconds">
+        </label>
+        <label class="row">
+          <span>Rate-limit guard threshold (mods)</span>
+          <input type="number" min="10" max="500" step="10" data-path="collectionDownloader.rateLimitThreshold">
+        </label>
+        <label class="row">
+          <span>Cooldown duration (sec)</span>
+          <input type="number" min="30" max="1800" step="30" data-path="collectionDownloader.rateLimitCooldownSec">
+        </label>
+        <label class="row">
+          <span>Set ad-banner bypass cookie during batch</span>
+          <input type="checkbox" data-path="collectionDownloader.bypassAdsCookie">
+        </label>
+      </div>
+
+      <div class="group">
+        <div class="group__title">Network & Notifications</div>
+        <label class="row">
+          <span>Request transport</span>
+          <select data-path="network.requestMethod">
+            <option value="fetch">In-Page Fetch (Best CF clearance)</option>
+            <option value="bg">Background Worker</option>
+          </select>
+        </label>
+        <label class="row">
+          <span>Retry Cloudflare challenges in-page</span>
+          <input type="checkbox" data-path="network.challengeRetry">
+        </label>
+        <label class="row">
+          <span>VPN Mode (fallback redirect on block)</span>
+          <input type="checkbox" data-path="network.vpnMode">
+        </label>
+        <label class="row">
+          <span>Request timeout (ms)</span>
+          <input type="number" min="5000" max="120000" step="1000" data-path="network.requestTimeout">
+        </label>
+        <label class="row">
+          <span>Show in-page toast notifications</span>
+          <input type="checkbox" data-path="notifications.showToasts">
+        </label>
+        <label class="row">
+          <span>Play subtle error sound</span>
+          <input type="checkbox" data-path="notifications.playErrorSound">
+        </label>
+        <label class="row">
+          <span>Show browser alert() on errors</span>
+          <input type="checkbox" data-path="notifications.showBrowserAlerts">
+        </label>
+        <label class="row">
+          <span>Verbose debug logging (DevTools)</span>
+          <input type="checkbox" data-path="notifications.debugLogs">
+        </label>
+      </div>
+
+      <div class="actions-bar">
+        <button type="button" class="btn" id="clearHistoryBtn">Clear History</button>
+        <button type="button" class="btn" id="exportCfgBtn">Export</button>
+        <button type="button" class="btn" id="importCfgBtn">Import</button>
+        <button type="button" class="btn btn--danger" id="resetCfgBtn">Reset</button>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>v1.0.0 · Clean-Room MV3</span>
+      <span id="saveIndicator">Synced</span>
+    </footer>
+  </div>
+
+  <script src="../shared/defaults.js"></script>
+  <script src="../shared/storage.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
