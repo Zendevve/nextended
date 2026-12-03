@@ -911,7 +911,7 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `nexuscore_selection_${this.gameDomain}_${this.collectionSlug}_${Date.now()}.json`;
+        a.download = `nextended_selection_${this.gameDomain}_${this.collectionSlug}_${Date.now()}.json`;
         a.click();
         URL.revokeObjectURL(url);
       });

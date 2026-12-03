@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "NexusCore \u2014 Essential Toolkit for Nexus Mods",
-  "short_name": "NexusCore",
+  "name": "nextended — Essential Toolkit for Nexus Mods",
+  "short_name": "nextended",
   "version": "1.0.0",
   "description": "Modular all-in-one Nexus Mods toolkit: Instant Downloads, Archive File Unlocker, and Collection Batch Downloader with zero overlap.",
   "icons": {
@@ -11,7 +11,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "NexusCore",
+    "default_title": "nextended",
     "default_popup": "popup/popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

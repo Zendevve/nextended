@@ -1,4 +1,4 @@
-# NexusCore — Essential Toolkit for Nexus Mods (Chrome MV3)
+# nextended — Essential Toolkit for Nexus Mods (Chrome MV3)
 
 A clean-room, modular Manifest V3 Chrome extension unifying three core Nexus Mods capabilities behind a single shared download resolver, single SPA DOM bus, and zero-overlap module toggles:
 
@@ -8,8 +8,8 @@ A clean-room, modular Manifest V3 Chrome extension unifying three core Nexus Mod
 
 ## Install (Load Unpacked)
 
-1. Unzip the `nexuscore-extension` folder.
+1. Unzip the `nextended-extension` folder.
 2. Open Chrome / Brave / Edge and navigate to `chrome://extensions`.
 3. Enable **Developer mode** (top right).
-4. Click **Load unpacked** and select the `nexuscore-extension` directory.
-5. Open any Nexus Mods page and click the **NexusCore** toolbar icon to toggle any combination of the 3 modules live (no reload required).
+4. Click **Load unpacked** and select the `nextended-extension` directory.
+5. Open any Nexus Mods page and click the **nextended** toolbar icon to toggle any combination of the 3 modules live (no reload required).
