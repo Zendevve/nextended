@@ -435,3 +435,24 @@ Per-unit scenarios above are the detailed form of these checks. Behaviour parity
 - Diff touches only the files named in U1–U6 plus this plan; settings keys, storage shapes, destinations, manifest structure, and click-yield behaviour are unchanged.
 - No abandoned literals remain: governed roles read from the token foundation in both stylesheets, and no user-visible surface carries the legacy product name or a stale version.
 - Leaving and re-entering a Nexus page mid-dialog or mid-batch leaves no orphaned listeners, timers, dialogs, or focus.
+
+---
+
+## Verification Record (U6, partial — manual gate open)
+
+Recorded 2026-12-12 on branch `feat/native-nexus-ui`. Code-based checks all pass; loaded-extension manual walks were **not** executed (no browser/Nexus session in the execution environment), so the R21 release gate remains **open** and this branch must not ship as a release until AE1–AE5 and the route-teardown walk are run in a loaded extension and recorded.
+
+### Performed
+
+- Syntax: `node --check` clean on all 12 manifest-listed scripts.
+- Token parity: 67 `--nc-*` tokens, identical names and values in both stylesheets; no undefined `var()` references; no hex literals remain in rule bodies; CSS brace balance clean.
+- Legacy-string gate: zero hits for the legacy product name or stale versions on user-visible surfaces (internal `root.NexusCore` identifiers excluded).
+- Logical properties: no physical direction-dependent properties remain in either stylesheet (switch-knob transform carries an explicit RTL flip rule).
+- Behaviour parity (diff audit vs `c9e3bbd`): touches only U1–U6 files plus this plan; settings keys, `data-path` bindings, storage keys/shapes, destinations, and manifest structure unchanged; click-interception exclusion and native-click yield rule byte-unchanged. Sole behaviour exemption: popup Reset/Clear History two-step confirmation (KTD4).
+- Contrast (computed from final token values, WCAG ratios): all 17 inventoried text pairs pass AA — weakest is disabled text at 5.78 (raised from 4.04 by the U6 token fix, landed in both stylesheet copies); state colours measure 6.94 (waiting), 6.54 (downloading), 7.85 (error) on the raised surface; focus ring measures ≥18:1 against every surface (requirement 3:1). Host-button backgrounds on live Nexus pages still need on-page confirmation in the walks.
+
+### Not performed (release gate)
+
+- AE1 native panel walk, AE2 popup keyboard pass, AE3 narrow/zoom/reduced-motion walk, AE4 ours-vs-Nexus identification, AE5 screen-reader settings task, hover-incapable and route-change teardown walks.
+- Ranked cross-discipline review of the rendered (not just coded) surfaces.
+- Host-token runtime inheritance: no stable Nexus custom-property names were proven in a live session, so all tokens carry static fallbacks per the KTD2 exit rule; re-measure during the walks and adopt per token where stable.
