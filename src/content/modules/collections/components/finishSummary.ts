@@ -1,6 +1,5 @@
-import { BatchTerminalRecord } from '../utils/batchState';
+import { BatchTerminalRecord, isCriticalResolutionError } from '../utils/batchState';
 import { escapeHtml } from '../utils/escapeHtml';
-import { focusElement } from '../utils/focusElement';
 import { modDisplayName } from '../utils/modDisplayName';
 
 export interface FinishSummaryActions {
@@ -17,7 +16,7 @@ const TITLES: Record<BatchTerminalRecord['terminalKind'], string> = {
 };
 
 function haltCause(reason: string | null): string {
-  if (reason === 'cloudflare-challenge') {
+  if (isCriticalResolutionError(reason)) {
     return 'Nexus Mods rate-limited the download (Cloudflare check). Open the mod page to clear verification, then resume remaining.';
   }
   if (reason) {
@@ -41,7 +40,16 @@ export class FinishSummaryComponent {
   }
 
   focusPrimary(): void {
-    focusElement(this.element.querySelector<HTMLElement>('[data-summary-primary]'));
+    const el = this.element.querySelector<HTMLElement>('[data-summary-primary]');
+    if (!el) return;
+    // Plain focus (not preventScroll): at high zoom the summary can sit
+    // below the fold where the progress bar was, and focus must arrive
+    // with its target visible.
+    try {
+      el.focus();
+    } catch {
+      return;
+    }
   }
 
   render(record: BatchTerminalRecord, actions: FinishSummaryActions): void {

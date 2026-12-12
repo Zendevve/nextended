@@ -220,7 +220,7 @@ export class UpdateRevisionModalComponent {
 
     this.diffContainer.innerHTML = `
       ${notice}
-      <div class="grid grid-cols-3 gap-3">
+      <div class="grid grid-cols-3 gap-3 nextended-diff-grid">
         <div>
           <h3 class="font-semibold text-green-500 uppercase mb-1">Added (${diff.added.length})</h3>
           <div class="flex flex-col gap-1 max-h-48 overflow-y-auto">

@@ -46,13 +46,13 @@ const TERMINAL_PRESENTATION: Record<
     status: ProgressBarStatus.FINISHED,
     message: 'Batch finished.',
     assertive: false,
-    logMessage: 'Batch download finished.'
+    logMessage: 'Bulk Run finished.'
   },
   'with-failures': {
     status: ProgressBarStatus.FINISHED,
     message: 'Batch finished with failures.',
     assertive: false,
-    logMessage: 'Batch download finished.'
+    logMessage: 'Bulk Run finished.'
   },
   stopped: {
     status: ProgressBarStatus.STOPPED,
@@ -104,7 +104,7 @@ export class CollectionEngine {
     this.element.id = 'nextended-collection-container';
     this.element.className = 'bg-surface-low w-full space-y-3 rounded-lg p-4 mt-4 text-white';
 
-    this.progressBar = new ProgressBarComponent();
+    this.progressBar = new ProgressBarComponent(this.element);
     this.console = new LogConsoleComponent();
     this.summary = new FinishSummaryComponent();
   }
@@ -164,6 +164,7 @@ export class CollectionEngine {
     );
 
     this.element.innerHTML = '';
+    this.progressBar.mountLiveRegions();
     this.element.appendChild(this.toolbar.element);
     this.element.appendChild(this.progressBar.element);
     this.element.appendChild(this.summary.element);
@@ -198,7 +199,7 @@ export class CollectionEngine {
     try {
       while (remainingMs > 0) {
         if (this.disposed || this.progressBar.isStopped()) break;
-        if (this.progressBar.skipPause) {
+        if (kind === 'pacing pause' && this.progressBar.skipPause) {
           this.progressBar.skipPause = false;
           break;
         }
@@ -224,6 +225,7 @@ export class CollectionEngine {
         }
       }
     } finally {
+      this.progressBar.skipPause = false;
       this.progressBar.setWait(null);
       this.progressBar.announcePolite(`${label} ended.`);
     }

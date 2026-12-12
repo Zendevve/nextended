@@ -68,7 +68,13 @@ describe('ProgressBarComponent running controls', () => {
     bar.setWait('cooldown', 125);
     expect(waitStatus(bar).hidden).toBe(false);
     expect(waitStatus(bar).textContent).toContain('Rate-limit cooldown: 2m 5s remaining');
+    // The rate-limit cooldown is always active: named, but never skippable.
     expect(skip.textContent).toContain('Skip cooldown');
+    expect(skip.disabled).toBe(true);
+    expect(skip.getAttribute('aria-disabled')).toBe('true');
+
+    bar.setWait('pacing pause', 30);
+    expect(skip.textContent).toContain('Skip pacing pause');
     expect(skip.disabled).toBe(false);
     expect(skip.getAttribute('aria-disabled')).toBeNull();
 

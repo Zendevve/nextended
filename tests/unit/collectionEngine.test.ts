@@ -688,7 +688,7 @@ describe('CollectionEngine waits under pause and skip', () => {
     const promise = engine.startBatchDownload(mods, { source: 'select', historyTier: null });
     await driveToFirstDispatch(engine, resolveSpy);
     await waitForWaitText(engine);
-    expect(bar.element.querySelector('[data-live-polite]')?.textContent).toBe('Pacing pause started.');
+    expect(engine.element.querySelector('[data-live-polite]')?.textContent).toBe('Pacing pause started.');
 
     bar.setStatus(ProgressBarStatus.PAUSED);
     await vi.advanceTimersByTimeAsync(10000);
@@ -771,6 +771,9 @@ describe('CollectionEngine waits under pause and skip', () => {
     const waitNow = await waitForWaitText(engine);
     expect(waitNow).toContain('Rate-limit cooldown');
     expect(engine.element.querySelector('#skipNextBtn')?.textContent).toContain('Skip cooldown');
+    expect(
+      (engine.element.querySelector('#skipNextBtn') as HTMLButtonElement | null)?.disabled
+    ).toBe(true);
     expect(resolveSpy).not.toHaveBeenCalled();
 
     bar.setStatus(ProgressBarStatus.PAUSED);

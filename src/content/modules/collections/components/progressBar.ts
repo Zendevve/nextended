@@ -58,21 +58,47 @@ export class ProgressBarComponent {
   private skipRangeMsgEl!: HTMLElement;
   private politeLiveEl!: HTMLElement;
   private assertiveLiveEl!: HTMLElement;
+  private liveRegionHost: HTMLElement | null = null;
   private activeWaitKind: WaitKind | null = null;
   private activeWaitRemainingSec = 0;
   private lastSkipKind: WaitKind | null | undefined = undefined;
 
-  constructor() {
+  constructor(liveRegionHost?: HTMLElement) {
     this.element = document.createElement('div');
     this.element.className = 'nextended-progress-bar flex flex-wrap w-full';
     this.element.style.display = 'none';
     this.renderInitialHTML();
+    // Live regions live outside this component's element: the engine hides
+    // the whole progress element at batch end, and announcements made into
+    // a display:none subtree are lost.
+    this.liveRegionHost = liveRegionHost ?? null;
+    const host = liveRegionHost ?? this.element;
+    const polite = document.createElement('div');
+    polite.className = 'nextended-visually-hidden';
+    polite.dataset.livePolite = '';
+    polite.setAttribute('aria-live', 'polite');
+    polite.setAttribute('aria-atomic', 'true');
+    const assertive = document.createElement('div');
+    assertive.className = 'nextended-visually-hidden';
+    assertive.dataset.liveAssertive = '';
+    assertive.setAttribute('aria-live', 'assertive');
+    assertive.setAttribute('aria-atomic', 'true');
+    if (!liveRegionHost) host.append(polite, assertive);
+    this.politeLiveEl = polite;
+    this.assertiveLiveEl = assertive;
+  }
+
+  /**
+   * Attach the live regions to the host element given at construction.
+   * The engine calls this after rebuilding its container contents, which
+   * would otherwise wipe regions appended before init.
+   */
+  mountLiveRegions(): void {
+    if (this.liveRegionHost) this.liveRegionHost.append(this.politeLiveEl, this.assertiveLiveEl);
   }
 
   private renderInitialHTML() {
     this.element.innerHTML = `
-      <div class="nextended-visually-hidden" data-live-polite aria-live="polite" aria-atomic="true"></div>
-      <div class="nextended-visually-hidden" data-live-assertive aria-live="assertive" aria-atomic="true"></div>
       <div class="flex-1 relative w-full min-h-9 bg-surface-mid rounded-l overflow-hidden" id="progressBar">
         <div class="absolute top-0 left-0 w-0 h-full bg-primary-moderate" style="transition: width 0.3s ease 0s; width: 0%;" id="progressBarFill"></div>
         <div class="absolute top-0 left-0 w-full h-full cursor-pointer grid grid-cols-3 items-center text-white font-montserrat font-semibold text-sm leading-none tracking-wider uppercase" id="progressBarText">
@@ -115,8 +141,6 @@ export class ProgressBarComponent {
     this.skipToIndexInput = this.element.querySelector('#skipToIndexInput') as HTMLInputElement;
     this.waitStatusEl = this.element.querySelector('#waitStatus') as HTMLElement;
     this.skipRangeMsgEl = this.element.querySelector('#skipToRangeMsg') as HTMLElement;
-    this.politeLiveEl = this.element.querySelector('[data-live-polite]') as HTMLElement;
-    this.assertiveLiveEl = this.element.querySelector('[data-live-assertive]') as HTMLElement;
 
     this.playPauseBtn.addEventListener('click', () => {
       this.setStatus(
@@ -215,12 +239,14 @@ export class ProgressBarComponent {
   private setSkipWait(kind: WaitKind | null): void {
     if (!this.skipNextBtn || this.lastSkipKind === kind) return;
     this.lastSkipKind = kind;
-    if (kind) {
-      this.skipNextBtn.textContent = kind === 'cooldown' ? 'Skip cooldown' : 'Skip pacing pause';
+    if (kind === 'pacing pause') {
+      this.skipNextBtn.textContent = 'Skip pacing pause';
       this.skipNextBtn.disabled = false;
       this.skipNextBtn.removeAttribute('aria-disabled');
     } else {
-      this.skipNextBtn.textContent = 'Skip pause';
+      // The rate-limit cooldown is always active: it can be waited out or
+      // the batch stopped, but not skipped past.
+      this.skipNextBtn.textContent = kind === 'cooldown' ? 'Skip cooldown' : 'Skip pause';
       this.skipNextBtn.disabled = true;
       this.skipNextBtn.setAttribute('aria-disabled', 'true');
       if (document.activeElement === this.skipNextBtn) this.focusPauseControl();

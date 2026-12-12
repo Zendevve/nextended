@@ -159,7 +159,7 @@
 
 /* Progress Bar */
 .nextended-progress-bar #progressBar {
-  background-color: #2b2b2b !important;
+  background-color: #232323 !important;
   border-radius: 9999px !important;
   overflow: hidden !important;
   height: 12px !important;
@@ -167,7 +167,7 @@
 }
 
 .nextended-progress-bar #progressBarFill {
-  background-color: #da8e35 !important;
+  background-color: #a85f16 !important;
   height: 100% !important;
   transition: width 0.2s ease !important;
   border-radius: 9999px !important;
@@ -465,9 +465,10 @@
 
 /* Measured contrast, visible focus, motion, narrow layout, target size.
    Pair measurements (rendered values from this file): white on #a85f16
-   passes AA for button text where #da8e35 did not; the progress fill
-   keeps #da8e35 against its dark track. Values here were changed only
-   where measurement showed a failure. */
+   passes AA for button text where #da8e35 did not. The progress fill
+   uses the same #a85f16 on a #232323 track so white progress text over
+   the fill passes AA and the fill stays distinguishable from the track.
+   Values here were changed only where measurement showed a failure. */
 .nextended-modal .nextended-modal-panel {
   background-color: #242424 !important;
   border: 1px solid #444444 !important;
@@ -552,9 +553,32 @@
   }
 }
 
+.nextended-modal .nextended-diff-grid {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+}
+
+@media (hover: hover) {
+  #nextended-collection-container #playPauseBtn:hover,
+  #nextended-collection-container #stopBtn:hover,
+  #nextended-collection-container #skipNextBtn:not([disabled]):hover,
+  #nextended-collection-container #skipToIndexBtn:hover {
+    background-color: #8f4f12 !important;
+  }
+
+  .nextended-modal .nextended-select-row:hover {
+    background-color: #2b2b2b !important;
+  }
+}
+
 @media (max-width: 640px) {
   .nextended-modal {
     padding: 8px !important;
+  }
+
+  .nextended-modal .nextended-diff-grid {
+    grid-template-columns: 1fr !important;
   }
 
   #nextended-collection-container {
