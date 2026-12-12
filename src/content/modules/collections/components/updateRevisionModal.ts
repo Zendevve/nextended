@@ -43,10 +43,10 @@ export class UpdateRevisionModalComponent {
 
   private renderInitialHTML() {
     this.element.innerHTML = `
-      <div class="bg-surface-mid p-4 rounded-lg flex flex-col w-full max-w-3xl text-white" style="max-height: 90vh;">
+      <div class="bg-surface-mid p-4 rounded-lg flex flex-col w-full max-w-3xl text-white nextended-modal-panel nextended-revision-panel" style="max-height: 90vh;">
         <h2 class="font-montserrat font-semibold text-base uppercase mb-3">Update Collection Revision</h2>
         
-        <div class="grid grid-cols-2 gap-3 mb-3">
+        <div class="grid grid-cols-2 gap-3 mb-3 nextended-revision-selectors">
           <div>
             <label for="currRevSelect" class="block text-xs uppercase font-semibold mb-1 text-neutral-moderate">Current Revision</label>
             <select id="currRevSelect" class="w-full p-1.5 rounded bg-surface-low border border-neutral-moderate text-white text-sm">

@@ -39,7 +39,7 @@
 
 /* Primary Action Button */
 #mainDownloadBtn {
-  background-color: #da8e35 !important;
+  background-color: #a85f16 !important;
   color: #ffffff !important;
   font-weight: 700 !important;
   font-size: 13px !important;
@@ -55,12 +55,14 @@
   flex-grow: 1 !important;
 }
 
-#mainDownloadBtn:hover {
-  background-color: #be7522 !important;
+@media (hover: hover) {
+  #mainDownloadBtn:hover {
+    background-color: #8f4f12 !important;
+  }
 }
 
 #moreOptionsBtn {
-  background-color: #da8e35 !important;
+  background-color: #a85f16 !important;
   color: #ffffff !important;
   border: none !important;
   border-left: 1px solid rgba(0, 0, 0, 0.2) !important;
@@ -73,8 +75,10 @@
   justify-content: center !important;
 }
 
-#moreOptionsBtn:hover {
-  background-color: #be7522 !important;
+@media (hover: hover) {
+  #moreOptionsBtn:hover {
+    background-color: #8f4f12 !important;
+  }
 }
 
 #moreOptionsMenu {
@@ -105,9 +109,11 @@
   align-items: center !important;
 }
 
-#moreOptionsMenu button:hover {
-  background-color: #333333 !important;
-  color: #ffffff !important;
+@media (hover: hover) {
+  #moreOptionsMenu button:hover {
+    background-color: #333333 !important;
+    color: #ffffff !important;
+  }
 }
 
 /* Radio buttons & Import */
@@ -121,8 +127,10 @@
   user-select: none !important;
 }
 
-.nextended-toolbar label:hover {
-  color: #ffffff !important;
+@media (hover: hover) {
+  .nextended-toolbar label:hover {
+    color: #ffffff !important;
+  }
 }
 
 .nextended-toolbar input[type="radio"] {
@@ -142,9 +150,11 @@
   cursor: pointer !important;
 }
 
-#importDownloadedBtn:hover {
-  background-color: #383838 !important;
-  color: #ffffff !important;
+@media (hover: hover) {
+  #importDownloadedBtn:hover {
+    background-color: #383838 !important;
+    color: #ffffff !important;
+  }
 }
 
 /* Progress Bar */
@@ -323,19 +333,21 @@
 }
 
 .nextended-btn--primary {
-  background-color: #da8e35 !important;
+  background-color: #a85f16 !important;
   color: #ffffff !important;
   border: none !important;
 }
 
-.nextended-btn--primary:hover {
-  background-color: #be7522 !important;
+@media (hover: hover) {
+  .nextended-btn--primary:hover {
+    background-color: #8f4f12 !important;
+  }
 }
 
 .nextended-btn--ghost {
   background: transparent !important;
   color: #eeeeee !important;
-  border: 1px solid #4a4a4a !important;
+  border: 1px solid #71717a !important;
 }
 
 .nextended-btn--danger {
@@ -344,8 +356,10 @@
   border: none !important;
 }
 
-.nextended-btn--danger:hover {
-  background-color: #7f1d1d !important;
+@media (hover: hover) {
+  .nextended-btn--danger:hover {
+    background-color: #7f1d1d !important;
+  }
 }
 
 .nextended-review-list {
@@ -447,6 +461,113 @@
   flex-wrap: wrap !important;
   gap: 8px !important;
   margin-top: 10px !important;
+}
+
+/* Measured contrast, visible focus, motion, narrow layout, target size.
+   Pair measurements (rendered values from this file): white on #a85f16
+   passes AA for button text where #da8e35 did not; the progress fill
+   keeps #da8e35 against its dark track. Values here were changed only
+   where measurement showed a failure. */
+.nextended-modal .nextended-modal-panel {
+  background-color: #242424 !important;
+  border: 1px solid #444444 !important;
+  border-radius: 8px !important;
+  color: #ffffff !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.nextended-modal .nextended-select-panel {
+  max-width: 896px !important;
+}
+
+.nextended-modal .nextended-revision-panel {
+  max-width: 768px !important;
+}
+
+.nextended-modal #confirmDownloadBtn,
+.nextended-modal #confirmUpdateBtn {
+  background-color: #a85f16 !important;
+  color: #ffffff !important;
+}
+
+@media (hover: hover) {
+  .nextended-modal #confirmDownloadBtn:hover,
+  .nextended-modal #confirmUpdateBtn:hover {
+    background-color: #8f4f12 !important;
+  }
+}
+
+.nextended-modal .nextended-revision-selectors {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr !important;
+}
+
+.nextended-modal input:not([type='checkbox']):not([type='radio']),
+.nextended-modal select,
+#nextended-collection-container input:not([type='checkbox']):not([type='radio']),
+#nextended-collection-container select {
+  border-color: #71717a !important;
+}
+
+#nextended-collection-container :focus-visible,
+.nextended-modal :focus-visible {
+  outline: 2px solid #ffffff !important;
+  outline-offset: 2px !important;
+}
+
+.nextended-modal label:has(input:focus-visible),
+#nextended-collection-container label:has(input:focus-visible) {
+  background-color: #2b2b2b !important;
+}
+
+#nextended-collection-container #toggleLogsBtn,
+#nextended-collection-container #importDownloadedBtn,
+#nextended-collection-container #skipNextBtn,
+#nextended-collection-container #skipToIndexBtn {
+  min-height: 24px !important;
+}
+
+.nextended-modal #modsListContainer,
+.nextended-modal #diffContainer,
+#nextended-collection-container #logContainer {
+  overscroll-behavior: contain !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nextended-modal {
+    animation: none !important;
+  }
+
+  .nextended-toolbar button {
+    transition: none !important;
+  }
+
+  .nextended-toolbar button:active {
+    transform: none !important;
+  }
+
+  .nextended-progress-bar #progressBarFill {
+    transition: none !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .nextended-modal {
+    padding: 8px !important;
+  }
+
+  #nextended-collection-container {
+    padding: 12px !important;
+  }
+
+  .nextended-modal .nextended-revision-selectors {
+    grid-template-columns: 1fr !important;
+  }
+
+  .nextended-dialog-panel {
+    padding: 12px !important;
+  }
 }
 
 .nextended-archive-actions {

@@ -94,7 +94,7 @@ export class SelectModsModalComponent {
 
   private renderInitialHTML() {
     this.element.innerHTML = `
-      <div class="bg-surface-mid p-4 rounded-lg flex flex-col w-full max-w-4xl text-white" style="max-height: 90vh;">
+      <div class="bg-surface-mid p-4 rounded-lg flex flex-col w-full max-w-4xl text-white nextended-modal-panel nextended-select-panel" style="max-height: 90vh;">
         <div class="flex justify-between items-center mb-3">
           <h2 class="font-montserrat font-semibold text-base uppercase">Select Mods to Download</h2>
           <div class="flex items-center gap-2">

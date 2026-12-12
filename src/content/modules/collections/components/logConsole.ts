@@ -43,14 +43,14 @@ export class LogConsoleComponent {
 
     if (type === LogType.ERROR) {
       row.classList.add('text-danger-moderate');
-      row.style.color = '#ef4444';
+      row.style.color = '#f87171';
     } else if (type === LogType.INFO) {
       row.classList.add('text-info-moderate');
       row.style.color = '#0ea5e9';
     }
 
     const time = new Date().toLocaleTimeString();
-    row.innerHTML = `<span style="opacity: 0.7;">[${time}]</span> <span class="log-msg">${message}</span>`;
+    row.innerHTML = `<span style="opacity: 0.85;">[${time}]</span> <span class="log-msg">${message}</span>`;
 
     this.logContainer.appendChild(row);
     this.logContainer.scrollTop = this.logContainer.scrollHeight;
