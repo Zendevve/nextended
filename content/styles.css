@@ -454,6 +454,33 @@
   gap: 10px;
 }
 
+.nc-col-panel .nc-wait-status {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #e4e4e7;
+  min-height: 18px;
+}
+
+.nc-col-panel .nc-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.nc-col-panel .nc-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .nc-inline-inputs,
 .nc-inline-actions {
   display: flex;

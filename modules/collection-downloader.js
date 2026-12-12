@@ -80,7 +80,7 @@
       this.status = 'idle'; // 'idle' | 'downloading' | 'paused' | 'stopped' | 'finished'
       this.totalCount = 0;
       this.completedCount = 0;
-      this.skipPause = false;
+      this.activeWait = null;
       this.skipTo = false;
       this.skipToIndex = 0;
       this.lastBatch = null;
@@ -199,6 +199,9 @@
 
         <p class="nc-col-panel-status nc-hidden" id="ncColPanelStatus"></p>
 
+        <div class="nc-visually-hidden" id="ncPoliteLive" aria-live="polite" aria-atomic="true"></div>
+        <div class="nc-visually-hidden" id="ncAssertiveLive" aria-live="assertive" aria-atomic="true"></div>
+
         <div class="nc-col-progress nc-hidden" id="ncColProgressArea">
           <div class="nc-progress-row">
             <div class="nc-progress-bar">
@@ -210,8 +213,8 @@
               </div>
             </div>
             <div class="nc-progress-actions">
-              <button type="button" class="nc-btn nc-btn--primary" id="ncPlayPauseBtn" title="Pause / Resume">❚❚</button>
-              <button type="button" class="nc-btn nc-btn--danger" id="ncStopBtn" title="Stop queue">■</button>
+              <button type="button" class="nc-btn nc-btn--primary" id="ncPlayPauseBtn" aria-label="Pause downloads" aria-pressed="false">Pause</button>
+              <button type="button" class="nc-btn nc-btn--danger" id="ncStopBtn" aria-label="Stop queue">Stop</button>
             </div>
           </div>
 
@@ -227,10 +230,11 @@
               </label>
             </div>
             <div class="nc-inline-actions">
-              <button type="button" class="nc-btn nc-btn--ghost" id="ncSkipPauseBtn">Skip Pause</button>
-              <input type="number" class="nc-index-input" id="ncSkipIndexInput" min="1" placeholder="Index">
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncSkipPauseBtn" disabled>Skip wait</button>
+              <input type="number" class="nc-index-input" id="ncSkipIndexInput" min="1" placeholder="Index" aria-label="Skip to mod number">
               <button type="button" class="nc-btn nc-btn--ghost" id="ncSkipToIndexBtn">Skip To</button>
             </div>
+            <p class="nc-wait-status" id="ncWaitStatus"></p>
           </div>
         </div>
 
@@ -257,6 +261,11 @@
       this.progressStatusEl = $('#ncProgressStatus');
       this.progressFracEl = $('#ncProgressFrac');
       this.playPauseBtn = $('#ncPlayPauseBtn');
+      this.stopBtn = $('#ncStopBtn');
+      this.skipWaitBtn = $('#ncSkipPauseBtn');
+      this.waitStatusEl = $('#ncWaitStatus');
+      this.politeLiveEl = $('#ncPoliteLive');
+      this.assertiveLiveEl = $('#ncAssertiveLive');
       this.logsBoxEl = $('#ncLogsBox');
       this.toggleLogsBtn = $('#ncToggleLogsBtn');
       this.panelStatusEl = $('#ncColPanelStatus');
@@ -371,8 +380,7 @@
       });
 
       $('#ncSkipPauseBtn').addEventListener('click', () => {
-        this.skipPause = true;
-        if (this.status === 'paused') this.setQueueStatus('downloading');
+        if (this.activeWait) this.activeWait.skipped = true;
       });
 
       $('#ncSkipToIndexBtn').addEventListener('click', () => {
@@ -380,7 +388,6 @@
         if (Number.isInteger(idx) && idx > this.completedCount && idx <= this.totalCount) {
           this.skipTo = true;
           this.skipToIndex = idx;
-          if (this.status === 'paused') this.setQueueStatus('downloading');
         }
       });
 
@@ -427,7 +434,40 @@
         idle: 'Idle',
       };
       if (this.progressStatusEl) this.progressStatusEl.textContent = labels[nextStatus] || nextStatus;
-      if (this.playPauseBtn) this.playPauseBtn.textContent = nextStatus === 'paused' ? '▶' : '❚❚';
+      const isPaused = nextStatus === 'paused';
+      if (this.playPauseBtn) {
+        this.playPauseBtn.textContent = isPaused ? 'Resume' : 'Pause';
+        this.playPauseBtn.setAttribute('aria-label', isPaused ? 'Resume downloads' : 'Pause downloads');
+        this.playPauseBtn.setAttribute('aria-pressed', String(isPaused));
+      }
+      if (this.stopBtn) this.stopBtn.setAttribute('aria-label', 'Stop queue');
+      if (this.skipWaitBtn) {
+        const skipLabel = this.activeWait ? `Skip ${this.activeWait.label}` : 'Skip wait';
+        this.skipWaitBtn.disabled = !this.activeWait;
+        this.skipWaitBtn.textContent = skipLabel;
+        this.skipWaitBtn.setAttribute('aria-label', skipLabel);
+      }
+      if (this.panelStatusEl) {
+        if ((isPaused || nextStatus === 'stopped') && !this.activeWait) {
+          this.panelStatusEl.textContent = isPaused
+            ? 'Pause requested during a download takes effect after the current mod settles.'
+            : 'Stop requested during a download takes effect after the current mod settles.';
+          this.panelStatusEl.classList.remove('nc-hidden');
+        } else {
+          this.panelStatusEl.textContent = '';
+          this.panelStatusEl.classList.add('nc-hidden');
+        }
+      }
+    }
+
+    announcePolite(message) {
+      if (!this.politeLiveEl || this.destroyed) return;
+      this.politeLiveEl.textContent = message;
+    }
+
+    announceAssertive(message) {
+      if (!this.assertiveLiveEl || this.destroyed) return;
+      this.assertiveLiveEl.textContent = message;
     }
 
     updateProgressUI() {
@@ -472,40 +512,67 @@
       input.click();
     }
 
-    async waitWithControls(totalSeconds, messageFn) {
+    async waitWithControls(totalSeconds, waitOptions = {}) {
       if (totalSeconds <= 0) return;
-      let logRow = null;
-      const deadline = Date.now() + totalSeconds * 1000;
+      const label = waitOptions.label || 'wait';
+      const messageFn = waitOptions.messageFn || null;
+      const waitState = { kind: waitOptions.kind || 'wait', label, skipped: false };
+      this.activeWait = waitState;
+
+      let remainingMs = totalSeconds * 1000;
+      const renderWait = () => {
+        if (!this.waitStatusEl) return;
+        const remaining = Math.max(0, Math.ceil(remainingMs / 1000));
+        const mins = Math.floor(remaining / 60);
+        const secs = remaining % 60;
+        const msg = messageFn
+          ? messageFn(mins, secs)
+          : `${label}: ${mins}m ${secs}s remaining...`;
+        this.waitStatusEl.textContent = this.status === 'paused' ? `${msg} (paused)` : msg;
+      };
+
+      this.announcePolite(`${label} started.`);
+      this.setQueueStatus(this.status);
+      renderWait();
 
       await new Promise((resolve) => {
+        let lastTickAt = Date.now();
+        let settled = false;
+        const finishWait = () => {
+          if (settled) return;
+          settled = true;
+          clearInterval(timer);
+          resolve();
+        };
         const timer = setInterval(() => {
-          if (this.destroyed || this.status === 'stopped' || this.skipPause || this.skipTo) {
-            this.skipPause = false;
-            clearInterval(timer);
-            logRow?.remove();
-            resolve();
+          if (this.destroyed || this.status === 'stopped') {
+            finishWait();
             return;
           }
-          if (this.status === 'paused') return;
-
-          const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-          const mins = Math.floor(remaining / 60);
-          const secs = remaining % 60;
-          const msg = messageFn(mins, secs);
-          if (!logRow) {
-            logRow = this.log(msg, 'info');
-          } else {
-            const msgNode = logRow.querySelector('.nc-log-msg');
-            if (msgNode) msgNode.textContent = msg;
+          if (waitState.skipped) {
+            finishWait();
+            return;
           }
-
-          if (Date.now() >= deadline) {
-            clearInterval(timer);
-            logRow?.remove();
-            resolve();
+          const now = Date.now();
+          if (this.status !== 'paused') {
+            remainingMs -= now - lastTickAt;
+            if (remainingMs <= 0) {
+              remainingMs = 0;
+              renderWait();
+              finishWait();
+              return;
+            }
           }
+          lastTickAt = now;
+          renderWait();
         }, 200);
       });
+
+      const endedByStop = this.destroyed || this.status === 'stopped';
+      if (this.activeWait === waitState) this.activeWait = null;
+      if (this.waitStatusEl) this.waitStatusEl.textContent = '';
+      this.setQueueStatus(this.status);
+      if (!endedByStop) this.announcePolite(`${label} ended.`);
     }
 
     async downloadQueue(mods, tier = null, options = {}) {
@@ -598,7 +665,7 @@
 
       this.totalCount = mods.length;
       this.completedCount = 0;
-      this.skipPause = false;
+      this.activeWait = null;
       this.skipTo = false;
       this.skipToIndex = 0;
 
@@ -797,10 +864,11 @@
               `Reached ${liveCfg.rateLimitThreshold} downloads. Cooling down for ${Math.round(liveCfg.rateLimitCooldownSec / 60)} min to avoid Nexus temporary rate-limit bans...`,
               'info'
             );
-            await this.waitWithControls(
-              liveCfg.rateLimitCooldownSec,
-              (m, s) => `Rate-limit cooldown: ${m}m ${s}s remaining...`
-            );
+            await this.waitWithControls(liveCfg.rateLimitCooldownSec, {
+              kind: 'cooldown',
+              label: 'cooldown',
+              messageFn: (m, s) => `Rate-limit cooldown: ${m}m ${s}s remaining...`,
+            });
             rateState.count = 0;
             rateState.updatedAt = Date.now();
             await NC.Storage.saveRateLimitState(rateState);
@@ -812,11 +880,12 @@
               : Math.round((Number(mod.file.size) || 0) / 1024 / Math.max(0.1, liveCfg.downloadSpeedMbps)) +
                 liveCfg.extraPauseSeconds;
 
-          if (pauseSec > 0) {
-            await this.waitWithControls(
-              pauseSec,
-              (m, s) => `Waiting ${m}m ${s}s before next download...`
-            );
+          if (pauseSec > 0 && !this.destroyed && this.status !== 'stopped') {
+            await this.waitWithControls(pauseSec, {
+              kind: 'pacing',
+              label: 'pacing pause',
+              messageFn: (m, s) => `Waiting ${m}m ${s}s before next download...`,
+            });
           }
         }
       }
@@ -878,6 +947,15 @@
       }
 
       if (!this.destroyed) {
+        if (terminalKind === 'halted') {
+          this.announceAssertive('Batch halted.');
+        } else if (terminalKind === 'stopped') {
+          this.announcePolite('Batch stopped.');
+        } else if (terminalKind === 'with-failures') {
+          this.announcePolite('Batch finished with failures.');
+        } else {
+          this.announcePolite('Batch finished.');
+        }
         this.setQueueStatus('finished');
         this.progressAreaEl.classList.add('nc-hidden');
         this.controlsEl.classList.remove('nc-hidden');
