@@ -9,6 +9,7 @@
   let mounted = false;
   let activeRouteKey = null;
   let activeController = null;
+  let modalTitleSeq = 0;
 
   function getCfg() {
     return NC.Storage.getCachedConfig();
@@ -83,9 +84,12 @@
       this.skipTo = false;
       this.skipToIndex = 0;
 
+      this._batchActive = false;
+
       // Active modals & cleanup references
       this.openModals = new Set();
       this.docClickHandlers = [];
+      this.docKeyHandlers = [];
 
       this.root = document.createElement('section');
       this.root.className = 'nc-col-panel';
@@ -144,7 +148,7 @@
             <button type="button" class="nc-btn nc-btn--ghost" id="ncImportDownloadedBtn" title="Select files from your local downloads folder to mark already-downloaded mods">
               Import Downloaded
             </button>
-            <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncImportInfoBtn" title="How importing works">?</button>
+            <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncImportInfoBtn" title="How importing works" aria-label="How importing works">?</button>
           </div>
         </div>
 
@@ -166,7 +170,7 @@
               <span class="nc-pill">${this.mods.all.length}</span>
             </button>
             <div class="nc-dropdown">
-              <button type="button" class="nc-btn nc-btn--primary nc-split-btn__caret" id="ncColMenuBtn" aria-haspopup="true" aria-expanded="false">▾</button>
+              <button type="button" class="nc-btn nc-btn--primary nc-split-btn__caret" id="ncColMenuBtn" aria-label="More download options" aria-haspopup="true" aria-expanded="false">▾</button>
               <div class="nc-dropdown__menu nc-hidden" id="ncColMenu">
                 <button type="button" class="nc-dropdown__item" id="ncDlMandatoryBtn">
                   <span>Download Mandatory Only</span>
@@ -263,40 +267,54 @@
       // Dropdown menu
       const menuBtn = $('#ncColMenuBtn');
       const menu = $('#ncColMenu');
+      const setShellMenuOpen = (open) => {
+        menu.classList.toggle('nc-hidden', !open);
+        menuBtn.setAttribute('aria-expanded', String(open));
+      };
+      const closeShellMenu = () => setShellMenuOpen(false);
       menuBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const isHidden = menu.classList.toggle('nc-hidden');
-        menuBtn.setAttribute('aria-expanded', String(!isHidden));
+        setShellMenuOpen(menu.classList.contains('nc-hidden'));
       });
       const closeMenuOnOutside = (e) => {
         if (!menu.contains(e.target) && !menuBtn.contains(e.target)) {
-          menu.classList.add('nc-hidden');
-          menuBtn.setAttribute('aria-expanded', 'false');
+          closeShellMenu();
         }
       };
       document.addEventListener('click', closeMenuOnOutside);
       this.docClickHandlers.push(closeMenuOnOutside);
+      const onShellMenuKey = (e) => {
+        if (e.key !== 'Escape' || menu.classList.contains('nc-hidden')) return;
+        closeShellMenu();
+        menuBtn.focus();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+      document.addEventListener('keydown', onShellMenuKey);
+      this.docKeyHandlers.push(onShellMenuKey);
 
       // Action buttons
       $('#ncDownloadAllBtn').addEventListener('click', () => this.downloadQueue(this.mods.all, 'all'));
       $('#ncDlMandatoryBtn').addEventListener('click', () => {
-        menu.classList.add('nc-hidden');
+        closeShellMenu();
         this.downloadQueue(this.mods.mandatory, 'mandatory');
       });
       $('#ncDlOptionalBtn').addEventListener('click', () => {
-        menu.classList.add('nc-hidden');
+        closeShellMenu();
         this.downloadQueue(this.mods.optional, 'optional');
       });
-      $('#ncSelectModsBtn').addEventListener('click', () => {
-        menu.classList.add('nc-hidden');
-        this.openSelectModsModal();
+      $('#ncSelectModsBtn').addEventListener('click', (e) => {
+        const itemTrigger = e.currentTarget;
+        closeShellMenu();
+        this.openSelectModsModal(itemTrigger);
       });
-      $('#ncUpdateRevBtn').addEventListener('click', () => {
-        menu.classList.add('nc-hidden');
-        this.openUpdateRevisionModal();
+      $('#ncUpdateRevBtn').addEventListener('click', (e) => {
+        const itemTrigger = e.currentTarget;
+        closeShellMenu();
+        this.openUpdateRevisionModal(itemTrigger);
       });
       $('#ncClearColHistoryBtn').addEventListener('click', async () => {
-        menu.classList.add('nc-hidden');
+        closeShellMenu();
         const history = await NC.Storage.getCollectionHistory();
         if (history[this.gameDomain]?.[this.collectionSlug]) {
           delete history[this.gameDomain][this.collectionSlug];
@@ -482,6 +500,24 @@
     }
 
     async downloadQueue(mods, tier = null) {
+      if (
+        this._batchActive ||
+        this.openModals.size > 0 ||
+        this.status === 'downloading' ||
+        this.status === 'paused'
+      ) {
+        this.setQueueStatus(this.status);
+        return;
+      }
+      this._batchActive = true;
+      try {
+        await this._runDownloadQueue(mods, tier);
+      } finally {
+        this._batchActive = false;
+      }
+    }
+
+    async _runDownloadQueue(mods, tier = null) {
       if (!mods || !mods.length) {
         NC.Logger.toast('No mods selected to download.', 'info');
         return;
@@ -702,15 +738,148 @@
       }
     }
 
-    registerModal(backdrop, cleanupExtra = null) {
-      const close = () => {
+    registerModal(backdrop, cleanupExtra = null, options = {}) {
+      const abortValue = 'abortValue' in options ? options.abortValue : null;
+      const dialogEl = backdrop.querySelector('.nc-modal') || backdrop;
+      dialogEl.setAttribute('role', 'dialog');
+      dialogEl.setAttribute('aria-modal', 'true');
+      const heading = dialogEl.querySelector('h1, h2, h3, h4');
+      if (heading) {
+        if (!heading.id) heading.id = `nc-modal-title-${++modalTitleSeq}`;
+        dialogEl.setAttribute('aria-labelledby', heading.id);
+      }
+
+      const menuToggleFor = (el) => {
+        const menuEl = el?.closest?.('.nc-dropdown__menu');
+        if (!menuEl) return null;
+        const wrap = menuEl.closest('.nc-dropdown');
+        return wrap?.querySelector('[aria-haspopup]') || wrap?.querySelector('button') || null;
+      };
+      const resolveTrigger = (candidate) => {
+        const usable = (el) =>
+          el &&
+          el !== document.body &&
+          el.isConnected &&
+          !backdrop.contains(el) &&
+          !el.closest('.nc-hidden');
+        if (candidate && candidate.isConnected && candidate !== document.body) {
+          const toggle = menuToggleFor(candidate);
+          if (toggle) return toggle;
+          if (usable(candidate)) return candidate;
+        }
+        const active = document.activeElement;
+        if (active && active !== document.body && active.isConnected && !backdrop.contains(active)) {
+          const toggle = menuToggleFor(active);
+          if (toggle) return toggle;
+          if (usable(active)) return active;
+        }
+        return this.root?.querySelector('#ncColMenuBtn') || null;
+      };
+      const capturedTrigger = resolveTrigger(options.trigger || null);
+
+      let resolveResult;
+      const resultPromise = new Promise((resolve) => {
+        resolveResult = resolve;
+      });
+
+      const focusableSelector =
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+      const getFocusables = () =>
+        Array.from(backdrop.querySelectorAll(focusableSelector)).filter(
+          (el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0
+        );
+
+      const panelEl = this.root;
+      let hadInert = false;
+      const setPanelInert = (on) => {
+        if (!panelEl) return;
+        if (on) {
+          hadInert = panelEl.hasAttribute('inert') || panelEl.inert === true;
+          panelEl.inert = true;
+          panelEl.setAttribute('inert', '');
+        } else if (!hadInert) {
+          panelEl.inert = false;
+          panelEl.removeAttribute('inert');
+        }
+      };
+
+      let closed = false;
+      const close = (...args) => {
+        if (closed) return;
+        closed = true;
+        const value = args.length && !(args[0] instanceof Event) ? args[0] : abortValue;
         backdrop.remove();
         document.removeEventListener('keydown', onKey);
-        if (cleanupExtra) cleanupExtra();
+        setPanelInert(false);
         this.openModals.delete(close);
+        try {
+          if (cleanupExtra) cleanupExtra();
+        } finally {
+          resolveResult(value);
+          if (!this.destroyed) {
+            let target = capturedTrigger;
+            if (
+              !target ||
+              !target.isConnected ||
+              target.closest('.nc-hidden') ||
+              target.getClientRects().length === 0
+            ) {
+              target = this.root?.querySelector('#ncColMenuBtn') || null;
+            }
+            if (target && target.isConnected) {
+              try {
+                target.focus({ preventScroll: true });
+              } catch {}
+            }
+          }
+        }
       };
+      close.promise = resultPromise;
+
       const onKey = (e) => {
-        if (e.key === 'Escape') close();
+        if (closed) return;
+        if (e.key === 'Escape') {
+          if (typeof options.onEscape === 'function' && options.onEscape()) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+          }
+          const openMenu = backdrop.querySelector('.nc-dropdown__menu:not(.nc-hidden)');
+          if (openMenu) {
+            openMenu.classList.add('nc-hidden');
+            const wrap = openMenu.closest('.nc-dropdown');
+            const toggle =
+              wrap?.querySelector('[aria-haspopup]') || wrap?.querySelector('button') || null;
+            toggle?.setAttribute('aria-expanded', 'false');
+            toggle?.focus();
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+          }
+          close();
+          return;
+        }
+        if (e.key !== 'Tab') return;
+        const focusables = getFocusables();
+        if (!focusables.length) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (!backdrop.contains(active)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+          return;
+        }
+        if (e.shiftKey && active === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && active === last) {
+          e.preventDefault();
+          first.focus();
+        }
       };
       backdrop.addEventListener('click', (e) => {
         if (e.target === backdrop) close();
@@ -718,10 +887,39 @@
       document.addEventListener('keydown', onKey);
       this.openModals.add(close);
       document.body.appendChild(backdrop);
+      setPanelInert(true);
+
+      let initialFocus = null;
+      if (options.initialFocus) {
+        const requested =
+          typeof options.initialFocus === 'string'
+            ? backdrop.querySelector(options.initialFocus)
+            : options.initialFocus;
+        if (requested && backdrop.contains(requested) && getFocusables().includes(requested)) {
+          initialFocus = requested;
+        }
+      }
+      if (!initialFocus && options.destructive) {
+        initialFocus =
+          getFocusables().find((el) =>
+            /cancel|close|keep|abort/i.test(`${el.id} ${el.className} ${el.textContent || ''}`)
+          ) || null;
+      }
+      if (!initialFocus) initialFocus = getFocusables()[0] || null;
+      if (initialFocus) {
+        try {
+          initialFocus.focus({ preventScroll: true });
+        } catch {
+          initialFocus.focus();
+        }
+      } else {
+        dialogEl.tabIndex = -1;
+        dialogEl.focus();
+      }
       return close;
     }
 
-    openSelectModsModal() {
+    openSelectModsModal(trigger = null) {
       const esc = NC.DOM.escapeHtml;
       const backdrop = document.createElement('div');
       backdrop.className = 'nc-modal-backdrop';
@@ -734,7 +932,7 @@
             <div class="nc-modal__header-right">
               <span class="nc-pill" id="ncSelectedCount">0 selected</span>
               <div class="nc-dropdown">
-                <button type="button" class="nc-btn nc-btn--ghost" id="ncSelMenuBtn">Actions ▾</button>
+                <button type="button" class="nc-btn nc-btn--ghost" id="ncSelMenuBtn" aria-haspopup="true" aria-expanded="false">Actions ▾</button>
                 <div class="nc-dropdown__menu nc-hidden" id="ncSelMenu">
                   <button type="button" class="nc-dropdown__item" id="ncSelAll">Select All</button>
                   <button type="button" class="nc-dropdown__item" id="ncSelNone">Deselect All</button>
@@ -745,7 +943,7 @@
                   <button type="button" class="nc-dropdown__item" id="ncSelMissing">Select Missing (Compare Folder)</button>
                 </div>
               </div>
-              <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncSelCloseX">×</button>
+              <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncSelCloseX" aria-label="Close Select Mods dialog">×</button>
             </div>
           </div>
 
@@ -787,16 +985,33 @@
 
       const menuBtn = $('#ncSelMenuBtn');
       const menu = $('#ncSelMenu');
+      const setSelMenuOpen = (open) => {
+        menu.classList.toggle('nc-hidden', !open);
+        menuBtn.setAttribute('aria-expanded', String(open));
+      };
+      const closeSelMenu = () => setSelMenuOpen(false);
       const onDocClick = (e) => {
         if (!menu.contains(e.target) && !menuBtn.contains(e.target)) {
-          menu.classList.add('nc-hidden');
+          closeSelMenu();
         }
       };
       document.addEventListener('click', onDocClick);
 
-      const close = this.registerModal(backdrop, () => {
-        document.removeEventListener('click', onDocClick);
-      });
+      const close = this.registerModal(
+        backdrop,
+        () => {
+          document.removeEventListener('click', onDocClick);
+        },
+        {
+          trigger,
+          onEscape: () => {
+            if (menu.classList.contains('nc-hidden')) return false;
+            closeSelMenu();
+            menuBtn.focus();
+            return true;
+          },
+        }
+      );
 
       const updateCount = () => {
         $('#ncSelectedCount').textContent = `${selectedIds.size} selected`;
@@ -875,18 +1090,18 @@
 
       menuBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        menu.classList.toggle('nc-hidden');
+        setSelMenuOpen(menu.classList.contains('nc-hidden'));
       });
 
       $('#ncSelAll').addEventListener('click', () => {
         currentView.forEach((m) => selectedIds.add(m.file.fileId));
-        menu.classList.add('nc-hidden');
+        closeSelMenu();
         renderRows();
       });
 
       $('#ncSelNone').addEventListener('click', () => {
         currentView.forEach((m) => selectedIds.delete(m.file.fileId));
-        menu.classList.add('nc-hidden');
+        closeSelMenu();
         renderRows();
       });
 
@@ -896,12 +1111,12 @@
           if (selectedIds.has(fid)) selectedIds.delete(fid);
           else selectedIds.add(fid);
         });
-        menu.classList.add('nc-hidden');
+        closeSelMenu();
         renderRows();
       });
 
       $('#ncSelExport').addEventListener('click', () => {
-        menu.classList.add('nc-hidden');
+        closeSelMenu();
         const chosen = this.mods.all.filter((m) => selectedIds.has(m.file.fileId));
         if (!chosen.length) {
           NC.Logger.toast('Select at least one mod to export.', 'info');
@@ -917,7 +1132,7 @@
       });
 
       $('#ncSelImport').addEventListener('click', () => {
-        menu.classList.add('nc-hidden');
+        closeSelMenu();
         const input = document.createElement('input');
         input.type = 'file';
         input.accept = '.json';
@@ -951,7 +1166,7 @@
 
       // Fixed version of Select Missing (compare against local folder)
       $('#ncSelMissing').addEventListener('click', () => {
-        menu.classList.add('nc-hidden');
+        closeSelMenu();
         const input = document.createElement('input');
         input.type = 'file';
         input.multiple = true;
@@ -986,14 +1201,15 @@
           NC.Logger.toast('Select at least one mod first.', 'info');
           return;
         }
-        close();
+        close(chosen);
         this.downloadQueue(chosen, null);
       });
 
       applyFilterAndSort();
+      return close.promise;
     }
 
-    async openUpdateRevisionModal() {
+    async openUpdateRevisionModal(trigger = null) {
       const esc = NC.DOM.escapeHtml;
       const backdrop = document.createElement('div');
       backdrop.className = 'nc-modal-backdrop';
@@ -1003,7 +1219,7 @@
         <div class="nc-modal nc-modal--wide">
           <div class="nc-modal__header">
             <h3>Update Collection — Revision Diff</h3>
-            <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncUpdCloseX">×</button>
+            <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncUpdCloseX" aria-label="Close update collection dialog">×</button>
           </div>
           <div id="ncUpdBody" class="nc-modal__body">
             <div class="nc-col-loading"><span class="nc-spinner"></span><span>Fetching revisions...</span></div>
@@ -1019,23 +1235,23 @@
       `;
 
       const $ = (s) => backdrop.querySelector(s);
-      const close = this.registerModal(backdrop);
+      const close = this.registerModal(backdrop, null, { trigger });
       $('#ncUpdCloseX').addEventListener('click', close);
       $('#ncUpdCancel').addEventListener('click', close);
 
       let modsToDownload = [];
       $('#ncUpdStart').addEventListener('click', () => {
         if (!modsToDownload.length) return;
-        close();
+        close(modsToDownload);
         this.downloadQueue(modsToDownload, null);
       });
 
       const revisions = await fetchCollectionRevisionsList(this.gameDomain, this.collectionSlug);
-      if (!backdrop.isConnected) return;
+      if (!backdrop.isConnected) return close.promise;
 
       if (!revisions || !revisions.length) {
         $('#ncUpdBody').innerHTML = '<p class="nc-empty-msg">Could not load revisions for this collection.</p>';
-        return;
+        return close.promise;
       }
 
       const optionsHtml = [
@@ -1162,6 +1378,7 @@
 
       fromSel.addEventListener('change', computeDiff);
       toSel.addEventListener('change', computeDiff);
+      return close.promise;
     }
 
     destroy() {
@@ -1173,6 +1390,8 @@
       this.openModals.clear();
       this.docClickHandlers.forEach((fn) => document.removeEventListener('click', fn));
       this.docClickHandlers = [];
+      this.docKeyHandlers.forEach((fn) => document.removeEventListener('keydown', fn));
+      this.docKeyHandlers = [];
       this.root?.remove();
     }
   }
