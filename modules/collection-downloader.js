@@ -928,7 +928,7 @@
       backdrop.innerHTML = `
         <div class="nc-modal nc-modal--wide">
           <div class="nc-modal__header">
-            <h3>Select Mods to Download</h3>
+            <h3 id="ncSelTitle">Select Mods to Download</h3>
             <div class="nc-modal__header-right">
               <span class="nc-pill" id="ncSelectedCount">0 selected</span>
               <div class="nc-dropdown">
@@ -948,18 +948,25 @@
           </div>
 
           <div class="nc-modal__filters">
-            <input type="search" id="ncSelSearch" class="nc-input" placeholder="Search mod or file name...">
-            <select id="ncSelSort" class="nc-select">
-              <option value="mod_asc">Mod Name (A → Z)</option>
-              <option value="mod_desc">Mod Name (Z → A)</option>
-              <option value="file_asc">File Name (A → Z)</option>
-              <option value="file_desc">File Name (Z → A)</option>
-              <option value="size_asc">Size (Smallest first)</option>
-              <option value="size_desc">Size (Largest first)</option>
-            </select>
+            <label class="nc-field nc-sel-search">
+              <span>Search mods</span>
+              <input type="search" id="ncSelSearch" class="nc-input" placeholder="Search mod or file name...">
+            </label>
+            <label class="nc-field">
+              <span>Sort by</span>
+              <select id="ncSelSort" class="nc-select">
+                <option value="mod_asc">Mod Name (A → Z)</option>
+                <option value="mod_desc">Mod Name (Z → A)</option>
+                <option value="file_asc">File Name (A → Z)</option>
+                <option value="file_desc">File Name (Z → A)</option>
+                <option value="size_asc">Size (Smallest first)</option>
+                <option value="size_desc">Size (Largest first)</option>
+              </select>
+            </label>
           </div>
 
           <div class="nc-table-head">
+            <span class="nc-col-check"></span>
             <span class="nc-col-idx">#</span>
             <span class="nc-col-name">Mod</span>
             <span class="nc-col-file">File</span>
@@ -967,9 +974,13 @@
             <span class="nc-col-req">Type</span>
           </div>
           <div class="nc-table-body" id="ncSelList"></div>
+          <div class="nc-sel-empty nc-hidden" id="ncSelEmpty">
+            <span class="nc-empty-msg">No mods match your search.</span>
+            <button type="button" class="nc-btn nc-btn--ghost" id="ncSelClearSearch">Clear Search</button>
+          </div>
 
           <div class="nc-modal__footer">
-            <span class="nc-hint">Tip: Hold Shift + Click to select a range.</span>
+            <span class="nc-hint">Tip: Hold Shift and click, or press Shift+Space, to select a range.</span>
             <div class="nc-modal__footer-btns">
               <button type="button" class="nc-btn nc-btn--ghost" id="ncSelCancel">Cancel</button>
               <button type="button" class="nc-btn nc-btn--primary" id="ncSelStart">Download Selected</button>
@@ -982,6 +993,7 @@
       const selectedIds = new Set();
       let currentView = [...this.mods.all];
       let lastClickedIdx = null;
+      let pendingRange = false;
 
       const menuBtn = $('#ncSelMenuBtn');
       const menu = $('#ncSelMenu');
@@ -1017,6 +1029,13 @@
         $('#ncSelectedCount').textContent = `${selectedIds.size} selected`;
       };
 
+      const updateBulkLabels = () => {
+        const filtering = $('#ncSelSearch').value.trim().length > 0;
+        $('#ncSelAll').textContent = filtering ? 'Select All Shown' : 'Select All';
+        $('#ncSelNone').textContent = filtering ? 'Deselect All Shown' : 'Deselect All';
+        $('#ncSelInvert').textContent = filtering ? 'Invert Shown Selection' : 'Invert Selection';
+      };
+
       const applyFilterAndSort = () => {
         const query = $('#ncSelSearch').value.trim().toLowerCase();
         const sortBy = $('#ncSelSort').value;
@@ -1040,53 +1059,124 @@
         list.sort(comparators[sortBy] || comparators.mod_asc);
         currentView = list;
         lastClickedIdx = null;
+        pendingRange = false;
+        updateBulkLabels();
         renderRows();
       };
 
       const renderRows = () => {
         const listEl = $('#ncSelList');
+
+        // Record focus before the rebuild; restore only when a row checkbox held it.
+        const activeEl = document.activeElement;
+        let restoreFid = null;
+        let restoreIdx = null;
+        if (activeEl && listEl.contains(activeEl) && activeEl.classList.contains('nc-row-check')) {
+          const activeRow = activeEl.closest('.nc-table-row');
+          if (activeRow) {
+            restoreFid = activeRow.dataset.fid ?? null;
+            restoreIdx = Number(activeRow.dataset.index);
+          }
+        }
+
         listEl.innerHTML = '';
         const frag = document.createDocumentFragment();
 
         currentView.forEach((mod, idx) => {
           const fid = mod.file.fileId;
-          const isChecked = selectedIds.has(fid);
-          const row = document.createElement('div');
-          row.className = `nc-table-row${isChecked ? ' nc-table-row--selected' : ''}`;
+          const row = document.createElement('label');
+          row.className = 'nc-table-row';
+          row.dataset.index = String(idx);
+          row.dataset.fid = String(fid);
           row.innerHTML = `
+            <span class="nc-col-check"><input type="checkbox" class="nc-row-check" data-fid="${esc(fid)}" aria-label="Select ${esc(mod.file.mod.name)}" ${selectedIds.has(fid) ? 'checked' : ''}></span>
             <span class="nc-col-idx">#${idx + 1}</span>
             <span class="nc-col-name">${esc(mod.file.mod.name)}</span>
             <span class="nc-col-file">${esc(mod.file.name)}</span>
             <span class="nc-col-size">${esc(NC.DOM.formatSizeKB(mod.file.size))}</span>
             <span class="nc-col-req"><span class="nc-tag ${mod.optional ? 'nc-tag--muted' : 'nc-tag--solid'}">${mod.optional ? 'Optional' : 'Mandatory'}</span></span>
           `;
-
-          row.addEventListener('click', (ev) => {
-            const targetState = !selectedIds.has(fid);
-            if (ev.shiftKey && lastClickedIdx !== null) {
-              const start = Math.min(lastClickedIdx, idx);
-              const end = Math.max(lastClickedIdx, idx);
-              for (let i = start; i <= end; i++) {
-                const rangeFid = currentView[i].file.fileId;
-                if (targetState) selectedIds.add(rangeFid);
-                else selectedIds.delete(rangeFid);
-              }
-              renderRows();
-            } else {
-              if (targetState) selectedIds.add(fid);
-              else selectedIds.delete(fid);
-              row.classList.toggle('nc-table-row--selected', targetState);
-            }
-            lastClickedIdx = idx;
-            updateCount();
-          });
-
           frag.appendChild(row);
         });
 
         listEl.appendChild(frag);
+
+        const query = $('#ncSelSearch').value.trim();
+        const emptyEl = $('#ncSelEmpty');
+        emptyEl.classList.toggle('nc-hidden', currentView.length > 0);
+        if (!currentView.length) {
+          emptyEl.querySelector('.nc-empty-msg').textContent = query
+            ? 'No mods match your search.'
+            : 'No mods in this collection.';
+          $('#ncSelClearSearch').classList.toggle('nc-hidden', !query);
+        }
+
         updateCount();
+
+        if (restoreIdx !== null) {
+          let targetRow =
+            restoreFid !== null
+              ? Array.from(listEl.children).find((r) => r.dataset.fid === String(restoreFid)) || null
+              : null;
+          if (!targetRow && currentView.length) {
+            const clamped = Math.min(Math.max(restoreIdx, 0), currentView.length - 1);
+            targetRow = listEl.children[clamped] || null;
+          }
+          targetRow?.querySelector('.nc-row-check')?.focus();
+        }
       };
+
+      const rowIndexOf = (el) => {
+        const row = el.closest?.('.nc-table-row');
+        return row ? Number(row.dataset.index) : null;
+      };
+
+      // Shift+click and Shift+Space only flag the gesture; the native checkbox
+      // toggle stays the single toggle path and the change handler below
+      // applies the endpoint's toggled state across the anchored range.
+      $('#ncSelList').addEventListener('click', (ev) => {
+        if (!ev.shiftKey || ev.detail === 0) return;
+        if (lastClickedIdx === null) return;
+        if (rowIndexOf(ev.target) === null) return;
+        pendingRange = true;
+      });
+
+      $('#ncSelList').addEventListener('keydown', (ev) => {
+        if (ev.key !== ' ' && ev.key !== 'Spacebar') return;
+        if (!ev.shiftKey) return;
+        if (!ev.target.classList?.contains('nc-row-check')) return;
+        if (lastClickedIdx === null) return;
+        pendingRange = true;
+      });
+
+      $('#ncSelList').addEventListener('change', (ev) => {
+        const checkbox = ev.target;
+        if (!checkbox.classList?.contains('nc-row-check')) return;
+        const idx = rowIndexOf(checkbox);
+        if (idx === null || !currentView[idx]) return;
+
+        const targetState = checkbox.checked;
+        if (pendingRange && lastClickedIdx !== null) {
+          const start = Math.min(lastClickedIdx, idx);
+          const end = Math.max(lastClickedIdx, idx);
+          const rows = $('#ncSelList').children;
+          for (let i = start; i <= end; i++) {
+            const rangeFid = currentView[i].file.fileId;
+            if (targetState) selectedIds.add(rangeFid);
+            else selectedIds.delete(rangeFid);
+            const rangeCheckbox = rows[i]?.querySelector('.nc-row-check');
+            if (rangeCheckbox) rangeCheckbox.checked = targetState;
+          }
+        } else {
+          const fid = currentView[idx].file.fileId;
+          if (targetState) selectedIds.add(fid);
+          else selectedIds.delete(fid);
+        }
+
+        pendingRange = false;
+        lastClickedIdx = idx;
+        updateCount();
+      });
 
       menuBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1192,6 +1282,12 @@
       });
 
       $('#ncSelSearch').addEventListener('input', applyFilterAndSort);
+      $('#ncSelClearSearch').addEventListener('click', () => {
+        const searchEl = $('#ncSelSearch');
+        searchEl.value = '';
+        applyFilterAndSort();
+        searchEl.focus();
+      });
       $('#ncSelSort').addEventListener('change', applyFilterAndSort);
       $('#ncSelCloseX').addEventListener('click', close);
       $('#ncSelCancel').addEventListener('click', close);
@@ -1218,7 +1314,7 @@
       backdrop.innerHTML = `
         <div class="nc-modal nc-modal--wide">
           <div class="nc-modal__header">
-            <h3>Update Collection — Revision Diff</h3>
+            <h3 id="ncUpdTitle">Update Collection — Revision Diff</h3>
             <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncUpdCloseX" aria-label="Close update collection dialog">×</button>
           </div>
           <div id="ncUpdBody" class="nc-modal__body">
@@ -1246,63 +1342,57 @@
         this.downloadQueue(modsToDownload, null);
       });
 
-      const revisions = await fetchCollectionRevisionsList(this.gameDomain, this.collectionSlug);
-      if (!backdrop.isConnected) return close.promise;
-
-      if (!revisions || !revisions.length) {
-        $('#ncUpdBody').innerHTML = '<p class="nc-empty-msg">Could not load revisions for this collection.</p>';
-        return close.promise;
-      }
-
-      const optionsHtml = [
-        '<option value="">Select a revision...</option>',
-        ...revisions.map((r) => {
-          const mb = (Number(r.totalSize || 0) / (1024 * 1024)).toFixed(1);
-          const date = new Date(r.createdAt).toLocaleDateString(undefined, {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-          });
-          return `<option value="${esc(r.revisionNumber)}">Rev ${esc(r.revisionNumber)} — ${esc(r.modCount)} mods · ${esc(mb)} MB · ${esc(date)}</option>`;
-        }),
-      ].join('');
-
-      $('#ncUpdBody').innerHTML = `
-        <div class="nc-diff-selectors">
-          <label class="nc-field nc-field--stack">
-            <span>Your Current Revision</span>
-            <select id="ncFromRev" class="nc-select">${optionsHtml}</select>
-          </label>
-          <label class="nc-field nc-field--stack">
-            <span>Target Revision</span>
-            <select id="ncToRev" class="nc-select">${optionsHtml}</select>
-          </label>
-        </div>
-        <div id="ncDiffResult" class="nc-diff-result"></div>
-      `;
-
-      const fromSel = $('#ncFromRev');
-      const toSel = $('#ncToRev');
-      const diffBox = $('#ncDiffResult');
-      const startBtn = $('#ncUpdStart');
+      let diffSeq = 0;
 
       const computeDiff = async () => {
-        if (!fromSel.value || !toSel.value) {
-          startBtn.classList.add('nc-hidden');
+        const mySeq = ++diffSeq;
+        const fromSel = $('#ncFromRev');
+        const toSel = $('#ncToRev');
+        const diffBox = $('#ncDiffResult');
+        const startBtn = $('#ncUpdStart');
+        if (!fromSel || !toSel || !diffBox || !startBtn) return;
+
+        const fromValue = fromSel.value;
+        const toValue = toSel.value;
+        modsToDownload = [];
+        startBtn.classList.add('nc-hidden');
+
+        if (!fromValue || !toValue) {
           diffBox.innerHTML = '';
           return;
         }
 
-        startBtn.classList.add('nc-hidden');
-        diffBox.innerHTML = '<div class="nc-col-loading"><span class="nc-spinner"></span><span>Comparing revisions...</span></div>';
+        if (fromValue === toValue) {
+          diffBox.innerHTML =
+            '<p class="nc-empty-msg">Both revisions are the same. Choose a different target revision to compare.</p>';
+          return;
+        }
 
-        const [oldRev, newRev] = await Promise.all([
-          fetchCollectionRevisionMods(this.collectionSlug, parseInt(fromSel.value, 10)),
-          fetchCollectionRevisionMods(this.collectionSlug, parseInt(toSel.value, 10)),
-        ]);
+        diffBox.innerHTML =
+          '<div class="nc-col-loading"><span class="nc-spinner"></span><span>Comparing revisions...</span></div>';
+
+        let oldRev = null;
+        let newRev = null;
+        try {
+          [oldRev, newRev] = await Promise.all([
+            fetchCollectionRevisionMods(this.collectionSlug, parseInt(fromValue, 10)),
+            fetchCollectionRevisionMods(this.collectionSlug, parseInt(toValue, 10)),
+          ]);
+        } catch {
+          oldRev = null;
+          newRev = null;
+        }
+
+        if (mySeq !== diffSeq || !backdrop.isConnected) return;
 
         if (!oldRev || !newRev) {
-          diffBox.innerHTML = '<p class="nc-empty-msg">Failed to fetch revision details.</p>';
+          diffBox.innerHTML = `
+            <div class="nc-col-error-box">
+              <span>Failed to fetch revision details.</span>
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncDiffRetryBtn">Retry</button>
+            </div>
+          `;
+          $('#ncDiffRetryBtn')?.addEventListener('click', computeDiff);
           return;
         }
 
@@ -1344,6 +1434,11 @@
 
         modsToDownload = [...added, ...updated];
 
+        if (!updated.length && !added.length && !removed.length) {
+          diffBox.innerHTML = `<p class="nc-empty-msg">No differences between Rev ${esc(fromValue)} and Rev ${esc(toValue)}.</p>`;
+          return;
+        }
+
         const renderCol = (title, cls, items) => `
           <div class="nc-diff-col">
             <h4 class="${cls}">${title} <span>(${items.length})</span></h4>
@@ -1376,8 +1471,61 @@
         }
       };
 
-      fromSel.addEventListener('change', computeDiff);
-      toSel.addEventListener('change', computeDiff);
+      const loadRevisions = async () => {
+        $('#ncUpdBody').innerHTML =
+          '<div class="nc-col-loading"><span class="nc-spinner"></span><span>Fetching revisions...</span></div>';
+
+        let revisions = null;
+        try {
+          revisions = await fetchCollectionRevisionsList(this.gameDomain, this.collectionSlug);
+        } catch {
+          revisions = null;
+        }
+        if (!backdrop.isConnected) return;
+
+        if (!revisions || !revisions.length) {
+          $('#ncUpdBody').innerHTML = `
+            <div class="nc-col-error-box">
+              <span>Could not load revisions for this collection.</span>
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncUpdRetryBtn">Retry</button>
+            </div>
+          `;
+          $('#ncUpdRetryBtn')?.addEventListener('click', () => loadRevisions());
+          return;
+        }
+
+        const optionsHtml = [
+          '<option value="">Select a revision...</option>',
+          ...revisions.map((r) => {
+            const mb = (Number(r.totalSize || 0) / (1024 * 1024)).toFixed(1);
+            const date = new Date(r.createdAt).toLocaleDateString(undefined, {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+            });
+            return `<option value="${esc(r.revisionNumber)}">Rev ${esc(r.revisionNumber)} — ${esc(r.modCount)} mods · ${esc(mb)} MB · ${esc(date)}</option>`;
+          }),
+        ].join('');
+
+        $('#ncUpdBody').innerHTML = `
+          <div class="nc-diff-selectors">
+            <label class="nc-field nc-field--stack">
+              <span>Your Current Revision</span>
+              <select id="ncFromRev" class="nc-select">${optionsHtml}</select>
+            </label>
+            <label class="nc-field nc-field--stack">
+              <span>Target Revision</span>
+              <select id="ncToRev" class="nc-select">${optionsHtml}</select>
+            </label>
+          </div>
+          <div id="ncDiffResult" class="nc-diff-result"></div>
+        `;
+
+        $('#ncFromRev').addEventListener('change', computeDiff);
+        $('#ncToRev').addEventListener('change', computeDiff);
+      };
+
+      loadRevisions();
       return close.promise;
     }
 
