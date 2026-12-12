@@ -127,10 +127,14 @@
     if (!btn) return;
     const cfg = getCfg();
     const txtEl = btn.querySelector('span.flex-label, span') || btn;
+    // State colours read the token foundation where the button sits under an
+    // injected root; the literal fallbacks carry host-owned and shadow-DOM
+    // buttons (the slow-download button), which document tokens cannot reach.
+    // Fallbacks are the measured U6 values for AA on Nexus button surfaces.
     const states = {
-      waiting: { text: 'Please Wait...', color: '#f59e0b' },
-      downloading: { text: 'Downloading!', color: '#22c55e' },
-      error: { text: customMsg || 'Error', color: '#ef4444' },
+      waiting: { text: 'Please Wait...', color: 'var(--nc-state-waiting, #f59e0b)' },
+      downloading: { text: 'Downloading!', color: 'var(--nc-state-downloading, #22c55e)' },
+      error: { text: customMsg || 'Error', color: 'var(--nc-state-error, #fca5a5)' },
     };
     if (txtEl && btn.dataset.ncOrigText === undefined) {
       btn.dataset.ncOrigText = txtEl.innerText;

@@ -63,6 +63,9 @@
   --nc-leading-normal: 1.5;
   --nc-leading-relaxed: 1.55;
   --nc-leading-loose: 1.6;
+  --nc-state-waiting: #f59e0b;
+  --nc-state-downloading: #22c55e;
+  --nc-state-error: #fca5a5;
 }
 
 * {
