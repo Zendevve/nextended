@@ -127,11 +127,11 @@
   }
 
   async function getDownloadUrl({ fileId, gameId, isNMM, href }) {
-    if (!fileId && !href) return { url: null, error: 'Missing file ID' };
+    if (!fileId && !href) return { url: null, error: 'No file ID found. Open the file page on Nexus Mods and try again.' };
     if (href && /^nxm:\/\//i.test(href)) {
       return parseKeyedNxmLink(href)
         ? { url: href }
-        : { url: null, error: 'Invalid or unkeyed NXM link' };
+        : { url: null, error: 'This download link is invalid. Use the download button on the file page instead.' };
     }
 
     // Path A: /api/files/ endpoint
@@ -200,7 +200,7 @@
       if (pageLink) return { url: pageLink };
     }
 
-    return { url: null, error: 'Could not resolve download link (verify you are logged into Nexus Mods).' };
+    return { url: null, error: 'Could not resolve the download link. Sign in to Nexus Mods, reload the page, and try again.' };
   }
 
   async function normalizeDownloadUrl(url, isNMM) {

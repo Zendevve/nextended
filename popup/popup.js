@@ -94,6 +94,8 @@
   }
 
   async function init() {
+    const versionFooter = document.getElementById('versionFooter');
+    if (versionFooter) versionFooter.textContent = `v${NC.VERSION} · Clean-Room MV3`;
     let cfg = await NC.Storage.loadConfig();
     renderConfig(cfg);
     detectActiveTabStatus();
@@ -214,7 +216,7 @@
             renderConfig(cfg);
             flashSaved('Imported');
           } catch {
-            flashSaved('Invalid JSON');
+            flashSaved('Invalid file — choose a nextended settings export');
           }
         };
         reader.readAsText(file);

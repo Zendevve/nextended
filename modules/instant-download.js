@@ -92,19 +92,19 @@
     } catch (err) {
       NC.Logger.warn('InstantDownload', 'Error-page recovery halted:', err);
       return showErrorPageRetryBanner(
-        'NexusCore: Automatic error recovery paused because sessionStorage is unavailable. Reload manually.'
+        'nextended: Automatic error recovery paused because sessionStorage is unavailable. Reload the page manually.'
       );
     }
 
     if (attempts >= ERROR_RETRY_DELAYS.length) {
       return showErrorPageRetryBanner(
-        'NexusCore: Nexus returned an error across 3 automatic retries. Recovery stopped — try again later.'
+        'nextended: Nexus returned an error across 3 automatic retries. Recovery stopped. Wait a moment, then reload the page.'
       );
     }
 
     const delayMs = ERROR_RETRY_DELAYS[attempts];
     showErrorPageRetryBanner(
-      `NexusCore: Nexus returned an error page. Reloading in ${delayMs / 1000}s (attempt ${attempts + 1}/${ERROR_RETRY_DELAYS.length})...`
+      `nextended: Nexus returned an error page. Reloading in ${delayMs / 1000}s (attempt ${attempts + 1}/${ERROR_RETRY_DELAYS.length})…`
     );
 
     errorRetryTimer = setTimeout(() => {
@@ -132,8 +132,8 @@
     // buttons (the slow-download button), which document tokens cannot reach.
     // Fallbacks are the measured U6 values for AA on Nexus button surfaces.
     const states = {
-      waiting: { text: 'Please Wait...', color: 'var(--nc-state-waiting, #f59e0b)' },
-      downloading: { text: 'Downloading!', color: 'var(--nc-state-downloading, #22c55e)' },
+      waiting: { text: 'Please wait…', color: 'var(--nc-state-waiting, #f59e0b)' },
+      downloading: { text: 'Downloading…', color: 'var(--nc-state-downloading, #22c55e)' },
       error: { text: customMsg || 'Error', color: 'var(--nc-state-error, #fca5a5)' },
     };
     if (txtEl && btn.dataset.ncOrigText === undefined) {
@@ -178,7 +178,7 @@
     NC.Logger.playErrorTone();
     NC.Logger.toast(msg, 'error', 6500);
     if (cfg.notifications.showBrowserAlerts) {
-      alert(`NexusCore Download Error: ${msg}`);
+      alert(`nextended: ${msg}`);
     }
   }
 
@@ -460,8 +460,8 @@
         anchor.dataset.ncIsNmm = '1';
         const lbl = anchor.querySelector('.flex-label') || anchor;
         lbl.textContent = (link.textContent || '').toLowerCase().includes('download')
-          ? 'Mod manager download (NC)'
-          : 'Mod manager (NC)';
+          ? 'Mod manager download (nextended)'
+          : 'Mod manager (nextended)';
       }
 
       sourceNode.parentNode?.insertBefore(clone, sourceNode);

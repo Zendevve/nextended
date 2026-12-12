@@ -99,7 +99,7 @@
       this.root.innerHTML = `
         <div class="nc-col-loading">
           <span class="nc-spinner"></span>
-          <span>NexusCore — Loading collection manifest...</span>
+          <span>nextended — Loading collection manifest…</span>
         </div>
       `;
     }
@@ -111,7 +111,7 @@
       if (!rev) {
         this.root.innerHTML = `
           <div class="nc-col-error-box">
-            <span>NexusCore: Unable to fetch collection mod list.</span>
+            <span>nextended: Could not load the collection mod list. Check your connection and reload the page.</span>
             <button type="button" class="nc-btn nc-btn--ghost" id="ncColRetryBtn">Retry</button>
           </div>
         `;
@@ -141,7 +141,7 @@
       this.root.innerHTML = `
         <div class="nc-col-header">
           <div class="nc-col-title-group">
-            <span class="nc-col-badge">NEXUSCORE</span>
+            <span class="nc-col-badge">NEXTENDED</span>
             <span class="nc-col-heading">Collection Batch Downloader</span>
             <span class="nc-col-meta">${this.mods.all.length} mods · ${esc(NC.DOM.formatSizeKB(totalSizeKB))}</span>
           </div>
@@ -167,30 +167,30 @@
 
           <div class="nc-split-btn">
             <button type="button" class="nc-btn nc-btn--primary nc-split-btn__main" id="ncDownloadAllBtn">
-              <span>Download All Mods</span>
+              <span>Download all mods</span>
               <span class="nc-pill">${this.mods.all.length}</span>
             </button>
             <div class="nc-dropdown">
               <button type="button" class="nc-btn nc-btn--primary nc-split-btn__caret" id="ncColMenuBtn" aria-label="More download options" aria-haspopup="true" aria-expanded="false">▾</button>
               <div class="nc-dropdown__menu nc-hidden" id="ncColMenu">
                 <button type="button" class="nc-dropdown__item" id="ncDlMandatoryBtn">
-                  <span>Download Mandatory Only</span>
+                  <span>Download mandatory only</span>
                   <span class="nc-pill nc-pill--muted">${this.mods.mandatory.length}</span>
                 </button>
                 <button type="button" class="nc-dropdown__item" id="ncDlOptionalBtn">
-                  <span>Download Optional Only</span>
+                  <span>Download optional only</span>
                   <span class="nc-pill nc-pill--muted">${this.mods.optional.length}</span>
                 </button>
                 <div class="nc-dropdown__sep"></div>
                 <button type="button" class="nc-dropdown__item" id="ncSelectModsBtn">
-                  <span>Select Specific Mods...</span>
+                  <span>Select specific mods…</span>
                 </button>
                 <button type="button" class="nc-dropdown__item" id="ncUpdateRevBtn">
-                  <span>Update Collection (Revision Diff)...</span>
+                  <span>Update collection (revision diff)…</span>
                 </button>
                 <div class="nc-dropdown__sep"></div>
                 <button type="button" class="nc-dropdown__item nc-dropdown__item--danger" id="ncClearColHistoryBtn">
-                  <span>Clear Saved Progress History</span>
+                  <span>Clear saved progress history</span>
                 </button>
               </div>
             </div>
@@ -208,7 +208,7 @@
               <div class="nc-progress-bar__fill" id="ncProgressFill" style="width:0%"></div>
               <div class="nc-progress-bar__overlay">
                 <span id="ncProgressPct">0%</span>
-                <span id="ncProgressStatus">Downloading...</span>
+                <span id="ncProgressStatus">Downloading…</span>
                 <span id="ncProgressFrac">0/0</span>
               </div>
             </div>
@@ -232,7 +232,7 @@
             <div class="nc-inline-actions">
               <button type="button" class="nc-btn nc-btn--ghost" id="ncSkipPauseBtn" disabled>Skip wait</button>
               <input type="number" class="nc-index-input" id="ncSkipIndexInput" min="1" placeholder="Index" aria-label="Skip to mod number">
-              <button type="button" class="nc-btn nc-btn--ghost" id="ncSkipToIndexBtn">Skip To</button>
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncSkipToIndexBtn">Skip to</button>
             </div>
             <p class="nc-wait-status" id="ncWaitStatus"></p>
           </div>
@@ -423,7 +423,7 @@
     setQueueStatus(nextStatus) {
       this.status = nextStatus;
       const labels = {
-        downloading: 'Downloading...',
+        downloading: 'Downloading…',
         paused: 'Paused',
         finished: 'Finished',
         stopped: 'Stopped',
@@ -527,7 +527,7 @@
         const secs = remaining % 60;
         const msg = messageFn
           ? messageFn(mins, secs)
-          : `${label}: ${mins}m ${secs}s remaining...`;
+          : `${label}: ${mins}m ${secs}s remaining…`;
         const text = this.status === 'paused' ? `${msg} (paused)` : msg;
         if (text !== lastWaitText) {
           lastWaitText = text;
@@ -771,7 +771,7 @@
 
         if (!url) {
           const row = this.log(
-            `[${label}] Failed: <a href="${esc(mod.file.url)}" target="_blank">${esc(mod.file.name)}</a> <button type="button" class="nc-log-copy" title="Copy raw response">Copy Debug</button>`,
+            `[${label}] Failed: <a href="${esc(mod.file.url)}" target="_blank">${esc(mod.file.name)}</a> <button type="button" class="nc-log-copy" title="Copy raw response">Copy debug</button>`,
             'error'
           );
           row?.querySelector('.nc-log-copy')?.addEventListener('click', () => {
@@ -879,12 +879,12 @@
 
           if (rateState.count >= liveCfg.rateLimitThreshold) {
             this.log(
-              `Reached ${liveCfg.rateLimitThreshold} downloads. Cooling down for ${Math.round(liveCfg.rateLimitCooldownSec / 60)} min to avoid Nexus temporary rate-limit bans...`,
+              `Reached ${liveCfg.rateLimitThreshold} downloads. Cooling down for ${Math.round(liveCfg.rateLimitCooldownSec / 60)} min to avoid Nexus temporary rate-limit bans…`,
               'info'
             );
             await this.waitWithControls(liveCfg.rateLimitCooldownSec, {
               label: 'cooldown',
-              messageFn: (m, s) => `Rate-limit cooldown: ${m}m ${s}s remaining...`,
+              messageFn: (m, s) => `Rate-limit cooldown: ${m}m ${s}s remaining…`,
             });
             rateState.count = 0;
             rateState.updatedAt = Date.now();
@@ -900,7 +900,7 @@
           if (pauseSec > 0 && !this.destroyed && this.status !== 'stopped') {
             await this.waitWithControls(pauseSec, {
               label: 'pacing pause',
-              messageFn: (m, s) => `Waiting ${m}m ${s}s before next download...`,
+              messageFn: (m, s) => `Waiting ${m}m ${s}s before next download…`,
             });
           }
         }
@@ -1452,13 +1452,13 @@
               <div class="nc-dropdown">
                 <button type="button" class="nc-btn nc-btn--ghost" id="ncSelMenuBtn" aria-haspopup="true" aria-expanded="false">Actions ▾</button>
                 <div class="nc-dropdown__menu nc-hidden" id="ncSelMenu">
-                  <button type="button" class="nc-dropdown__item" id="ncSelAll">Select All</button>
-                  <button type="button" class="nc-dropdown__item" id="ncSelNone">Deselect All</button>
-                  <button type="button" class="nc-dropdown__item" id="ncSelInvert">Invert Selection</button>
+                  <button type="button" class="nc-dropdown__item" id="ncSelAll">Select all</button>
+                  <button type="button" class="nc-dropdown__item" id="ncSelNone">Deselect all</button>
+                  <button type="button" class="nc-dropdown__item" id="ncSelInvert">Invert selection</button>
                   <div class="nc-dropdown__sep"></div>
-                  <button type="button" class="nc-dropdown__item" id="ncSelExport">Export Selection (.json)</button>
-                  <button type="button" class="nc-dropdown__item" id="ncSelImport">Import Selection (.json)</button>
-                  <button type="button" class="nc-dropdown__item" id="ncSelMissing">Select Missing (Compare Folder)</button>
+                  <button type="button" class="nc-dropdown__item" id="ncSelExport">Export selection (.json)</button>
+                  <button type="button" class="nc-dropdown__item" id="ncSelImport">Import selection (.json)</button>
+                  <button type="button" class="nc-dropdown__item" id="ncSelMissing">Select missing (compare folder)</button>
                 </div>
               </div>
               <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncSelCloseX" aria-label="Close Select Mods dialog">×</button>
@@ -1494,14 +1494,14 @@
           <div class="nc-table-body" id="ncSelList"></div>
           <div class="nc-sel-empty nc-hidden" id="ncSelEmpty">
             <span class="nc-empty-msg">No mods match your search.</span>
-            <button type="button" class="nc-btn nc-btn--ghost" id="ncSelClearSearch">Clear Search</button>
+            <button type="button" class="nc-btn nc-btn--ghost" id="ncSelClearSearch">Clear search</button>
           </div>
 
           <div class="nc-modal__footer">
             <span class="nc-hint">Tip: Hold Shift and click, or press Shift+Space, to select a range.</span>
             <div class="nc-modal__footer-btns">
               <button type="button" class="nc-btn nc-btn--ghost" id="ncSelCancel">Cancel</button>
-              <button type="button" class="nc-btn nc-btn--primary" id="ncSelStart">Download Selected</button>
+              <button type="button" class="nc-btn nc-btn--primary" id="ncSelStart">Download selected</button>
             </div>
           </div>
         </div>
@@ -1834,13 +1834,13 @@
             <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncUpdCloseX" aria-label="Close update collection dialog">×</button>
           </div>
           <div id="ncUpdBody" class="nc-modal__body">
-            <div class="nc-col-loading"><span class="nc-spinner"></span><span>Fetching revisions...</span></div>
+            <div class="nc-col-loading"><span class="nc-spinner"></span><span>Fetching revisions…</span></div>
           </div>
           <div class="nc-modal__footer">
             <span class="nc-hint">Removed mods are listed for reference only and will not be deleted automatically.</span>
             <div class="nc-modal__footer-btns">
               <button type="button" class="nc-btn nc-btn--ghost" id="ncUpdCancel">Cancel</button>
-              <button type="button" class="nc-btn nc-btn--primary nc-hidden" id="ncUpdStart">Download Updated & Added</button>
+              <button type="button" class="nc-btn nc-btn--primary nc-hidden" id="ncUpdStart">Download updated and added</button>
             </div>
           </div>
         </div>
@@ -1885,7 +1885,7 @@
         }
 
         diffBox.innerHTML =
-          '<div class="nc-col-loading"><span class="nc-spinner"></span><span>Comparing revisions...</span></div>';
+          '<div class="nc-col-loading"><span class="nc-spinner"></span><span>Comparing revisions…</span></div>';
 
         let oldRev = null;
         let newRev = null;
@@ -1989,7 +1989,7 @@
 
       const loadRevisions = async () => {
         $('#ncUpdBody').innerHTML =
-          '<div class="nc-col-loading"><span class="nc-spinner"></span><span>Fetching revisions...</span></div>';
+          '<div class="nc-col-loading"><span class="nc-spinner"></span><span>Fetching revisions…</span></div>';
 
         let revisions = null;
         try {
@@ -2011,7 +2011,7 @@
         }
 
         const optionsHtml = [
-          '<option value="">Select a revision...</option>',
+          '<option value="">Select a revision…</option>',
           ...revisions.map((r) => {
             const mb = (Number(r.totalSize || 0) / (1024 * 1024)).toFixed(1);
             const date = new Date(r.createdAt).toLocaleDateString(undefined, {
