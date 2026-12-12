@@ -114,6 +114,7 @@ async function handleRoute() {
       const target = findCollectionMountTarget();
       if (target) {
         if (activeCollectionEngine) {
+          activeCollectionEngine.dispose();
           activeCollectionEngine.element.remove();
           activeCollectionEngine = null;
         }
@@ -136,6 +137,7 @@ async function handleRoute() {
       }
     }
   } else if (activeCollectionEngine) {
+    activeCollectionEngine.dispose();
     activeCollectionEngine.element.remove();
     activeCollectionEngine = null;
   }

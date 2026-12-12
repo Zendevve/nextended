@@ -18,6 +18,25 @@ export class CollectionToolbarComponent {
   private radioVortex!: HTMLInputElement;
   private radioBrowser!: HTMLInputElement;
   private importBtn!: HTMLButtonElement;
+  private statusEl!: HTMLElement;
+
+  private onDocumentClick = (e: MouseEvent) => {
+    const wrap = this.menuBtn?.parentElement;
+    if (wrap && !wrap.contains(e.target as Node)) this.setMenuOpen(false);
+  };
+
+  private onDocumentKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && this.isMenuOpen()) {
+      this.setMenuOpen(false);
+      this.menuBtn.focus();
+    }
+  };
+
+  private onMenuFocusOut = (e: FocusEvent) => {
+    const wrap = this.menuBtn?.parentElement;
+    const next = e.relatedTarget as Node | null;
+    if (wrap && (!next || !wrap.contains(next))) this.setMenuOpen(false);
+  };
 
   constructor(
     domainName: string,
@@ -61,10 +80,10 @@ export class CollectionToolbarComponent {
           <span class="px-2 py-0.5 bg-surface-low rounded-full text-xs" id="mainModsCount">${this.mods.all.length} mods</span>
         </button>
         <div class="relative">
-          <button class="font-montserrat font-semibold text-sm uppercase px-3 py-2 cursor-pointer bg-primary-moderate text-white hover:bg-primary-subdued rounded-r border-l border-primary-strong flex items-center justify-center h-full" id="moreOptionsBtn">
+          <button class="font-montserrat font-semibold text-sm uppercase px-3 py-2 cursor-pointer bg-primary-moderate text-white hover:bg-primary-subdued rounded-r border-l border-primary-strong flex items-center justify-center h-full" id="moreOptionsBtn" aria-label="More collection download options" aria-expanded="false" aria-controls="moreOptionsMenu">
             ▼
           </button>
-          <div class="absolute top-full right-0 mt-1 z-20 min-w-56 bg-surface-low border border-stroke-subdued rounded shadow-lg hidden flex flex-col py-1 text-xs text-white" id="moreOptionsMenu">
+          <div class="absolute top-full right-0 mt-1 z-20 min-w-56 bg-surface-low border border-stroke-subdued rounded shadow-lg nextended-menu-closed flex flex-col py-1 text-xs text-white" id="moreOptionsMenu">
             <button class="px-3 py-2 text-left hover:bg-surface-mid flex justify-between items-center" id="btnMandatory">
               <span>Mandatory Only</span>
               <span class="px-1.5 py-0.5 bg-primary-moderate rounded text-[10px]">${this.mods.mandatory.length}</span>
@@ -82,6 +101,7 @@ export class CollectionToolbarComponent {
           </div>
         </div>
       </div>
+      <div class="nextended-panel-status" role="status" hidden></div>
     `;
 
     this.allBtn = this.element.querySelector('#mainDownloadBtn') as HTMLButtonElement;
@@ -91,6 +111,7 @@ export class CollectionToolbarComponent {
     this.radioVortex = this.element.querySelector('#radioVortex') as HTMLInputElement;
     this.radioBrowser = this.element.querySelector('#radioBrowser') as HTMLInputElement;
     this.importBtn = this.element.querySelector('#importDownloadedBtn') as HTMLButtonElement;
+    this.statusEl = this.element.querySelector('.nextended-panel-status') as HTMLElement;
 
     this.bindEvents();
   }
@@ -112,37 +133,37 @@ export class CollectionToolbarComponent {
 
     this.menuBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.menuDropdown.classList.toggle('hidden');
+      this.setMenuOpen(!this.isMenuOpen());
     });
 
-    document.addEventListener('click', () => {
-      this.menuDropdown.classList.add('hidden');
-    });
+    document.addEventListener('click', this.onDocumentClick);
+    window.addEventListener('keydown', this.onDocumentKeyDown);
+    this.menuBtn.parentElement?.addEventListener('focusout', this.onMenuFocusOut);
 
     this.allBtn.addEventListener('click', () => {
       this.onStartDownload(this.mods.all, 'all');
     });
 
     this.element.querySelector('#btnMandatory')?.addEventListener('click', () => {
-      this.menuDropdown.classList.add('hidden');
+      this.setMenuOpen(false);
       this.onStartDownload(this.mods.mandatory, 'mandatory');
     });
 
     this.element.querySelector('#btnOptional')?.addEventListener('click', () => {
-      this.menuDropdown.classList.add('hidden');
+      this.setMenuOpen(false);
       this.onStartDownload(this.mods.optional, 'optional');
     });
 
     this.element.querySelector('#btnSelectModal')?.addEventListener('click', () => {
-      this.menuDropdown.classList.add('hidden');
+      this.setMenuOpen(false);
       const modal = new SelectModsModalComponent(this.mods.all, (selected) => {
         this.onStartDownload(selected, 'all');
       });
-      modal.open();
+      modal.open(this.menuBtn);
     });
 
     this.element.querySelector('#btnUpdateDiffModal')?.addEventListener('click', () => {
-      this.menuDropdown.classList.add('hidden');
+      this.setMenuOpen(false);
       const modal = new UpdateRevisionModalComponent(
         this.domainName,
         this.collectionSlug,
@@ -151,7 +172,7 @@ export class CollectionToolbarComponent {
           this.onStartDownload(modsToDownload, 'all');
         }
       );
-      modal.open();
+      modal.open(this.menuBtn);
     });
 
     this.importBtn.addEventListener('click', () => {
@@ -185,6 +206,29 @@ export class CollectionToolbarComponent {
       });
       input.click();
     });
+  }
+
+  private isMenuOpen(): boolean {
+    return !this.menuDropdown.classList.contains('nextended-menu-closed');
+  }
+
+  private setMenuOpen(open: boolean): void {
+    this.menuDropdown.classList.toggle('nextended-menu-closed', !open);
+    this.menuDropdown.classList.remove('hidden');
+    this.menuBtn.setAttribute('aria-expanded', String(open));
+  }
+
+  /** Panel-visible polite status for outcomes that must not live only in the log. */
+  setStatus(message: string): void {
+    if (!this.statusEl) return;
+    this.statusEl.textContent = message;
+    this.statusEl.hidden = !message;
+  }
+
+  dispose(): void {
+    document.removeEventListener('click', this.onDocumentClick);
+    window.removeEventListener('keydown', this.onDocumentKeyDown);
+    this.menuBtn?.parentElement?.removeEventListener('focusout', this.onMenuFocusOut);
   }
 
   updateMods(mods: { all: CollectionModFile[]; mandatory: CollectionModFile[]; optional: CollectionModFile[] }) {

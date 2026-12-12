@@ -1,5 +1,6 @@
 import { CollectionModFile } from '../../../../common/types';
 import { Logger } from '../../../../common/logger';
+import { openDialog, DialogHandle } from './dialogHost';
 
 /** A single checked file as serialized into a selection JSON document. */
 export interface SelectionFileEntry {
@@ -38,6 +39,7 @@ export class SelectModsModalComponent {
   private searchInput!: HTMLInputElement;
   private sortSelect!: HTMLSelectElement;
   private statusEl!: HTMLElement;
+  private dialog: DialogHandle<unknown> | null = null;
 
   constructor(mods: CollectionModFile[], onDownloadSelected: (selected: CollectionModFile[]) => void) {
     this.mods = mods;
@@ -120,12 +122,6 @@ export class SelectModsModalComponent {
 
     this.searchInput.addEventListener('input', () => this.filterAndSort());
     this.sortSelect.addEventListener('change', () => this.filterAndSort());
-
-    this.element.addEventListener('click', (e) => {
-      if (e.target === this.element) {
-        this.close();
-      }
-    });
 
     this.element.querySelector('#selectAllBtn')?.addEventListener('click', () => {
       this.modsListContainer.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((cb) => {
@@ -308,19 +304,30 @@ export class SelectModsModalComponent {
     this.statusEl.classList.add(kind === 'error' ? 'text-red-400' : 'text-neutral-moderate');
   }
 
-  private handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      this.close();
-    }
-  };
-
-  open() {
-    document.body.appendChild(this.element);
-    window.addEventListener('keydown', this.handleKeyDown);
+  open(trigger?: HTMLElement | null): Promise<unknown> {
+    if (this.dialog && !this.dialog.closed) return this.dialog.promise;
+    const dialogEl = this.element.firstElementChild as HTMLElement | null;
+    const handle = openDialog<unknown>({
+      backdrop: this.element,
+      dialog: dialogEl,
+      inertTarget: document.querySelector('#nextended-collection-container') as HTMLElement | null,
+      trigger: trigger ?? null,
+      fallbackTrigger: trigger ?? null,
+      initialFocus: '#searchModsInput',
+      abortValue: 'abort',
+      onClose: () => {
+        this.dialog = null;
+      }
+    });
+    this.dialog = handle;
+    return handle.promise;
   }
 
   close() {
-    window.removeEventListener('keydown', this.handleKeyDown);
-    this.element.remove();
+    if (this.dialog && !this.dialog.closed) {
+      this.dialog.close();
+    } else {
+      this.element.remove();
+    }
   }
 }

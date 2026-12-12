@@ -163,8 +163,34 @@
   border-radius: 9999px !important;
 }
 
+/* Toolbar disclosure closed state + panel status line */
+#moreOptionsMenu.nextended-menu-closed {
+  display: none !important;
+}
+
+#nextended-collection-container .nextended-panel-status {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #eeeeee !important;
+  background-color: #242424 !important;
+  border: 1px solid #444444 !important;
+  border-radius: 6px !important;
+  padding: 8px 10px !important;
+}
+
+#nextended-collection-container .nextended-panel-status[hidden] {
+  display: none !important;
+}
+
 /* Modals */
 .nextended-modal {
+  position: fixed !important;
+  inset: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 16px !important;
+  background-color: rgba(0, 0, 0, 0.5) !important;
   animation: nextended-fade-in 0.15s ease-out forwards;
   z-index: 999999 !important;
 }

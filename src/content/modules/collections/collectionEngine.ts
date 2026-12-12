@@ -6,6 +6,7 @@ import { GraphQLClient } from '../graphQLClient';
 import { ProgressBarComponent, ProgressBarStatus } from './components/progressBar';
 import { LogConsoleComponent, LogType } from './components/logConsole';
 import { CollectionToolbarComponent } from './components/collectionToolbar';
+import { closeAllDialogs } from './components/dialogHost';
 
 export class CollectionEngine {
   element: HTMLElement;
@@ -22,6 +23,12 @@ export class CollectionEngine {
   private toolbar!: CollectionToolbarComponent;
   private progressBar!: ProgressBarComponent;
   private console!: LogConsoleComponent;
+  private disposedFlag = false;
+
+  /** True once the router has torn this engine down; loop and dialog code must stop. */
+  get disposed(): boolean {
+    return this.disposedFlag;
+  }
 
   constructor(domainName: string, collectionSlug: string, revisionNumber: number | null = null) {
     this.domainName = domainName;
@@ -34,6 +41,19 @@ export class CollectionEngine {
 
     this.progressBar = new ProgressBarComponent();
     this.console = new LogConsoleComponent();
+  }
+
+  /**
+   * Route teardown: settle every open dialog to its abort value without
+   * restoring focus, and detach toolbar document listeners. The disposed
+   * flag is set first so aborted decision flows cannot reopen dialogs,
+   * return focus, or dispatch further mods on the next page.
+   */
+  dispose() {
+    if (this.disposedFlag) return;
+    this.disposedFlag = true;
+    closeAllDialogs({ suppressFocusRestore: true });
+    this.toolbar?.dispose();
   }
 
   async init() {

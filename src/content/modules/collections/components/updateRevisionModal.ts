@@ -1,6 +1,7 @@
 import { CollectionModFile, CollectionRevisionMetadata } from '../../../../common/types';
 import { GraphQLClient } from '../../graphQLClient';
 import { RevisionDiffer } from '../utils/revisionDiffer';
+import { openDialog, DialogHandle } from './dialogHost';
 
 export class UpdateRevisionModalComponent {
   element: HTMLElement;
@@ -13,6 +14,7 @@ export class UpdateRevisionModalComponent {
   private targetSelect!: HTMLSelectElement;
   private diffContainer!: HTMLElement;
   private downloadBtn!: HTMLButtonElement;
+  private dialog: DialogHandle<unknown> | null = null;
   private revisions: CollectionRevisionMetadata[] = [];
   private modsToDownload: CollectionModFile[] = [];
 
@@ -138,25 +140,29 @@ export class UpdateRevisionModalComponent {
     this.downloadBtn.disabled = this.modsToDownload.length === 0;
   }
 
-  private handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      this.close();
-    }
-  };
-
-  async open() {
-    document.body.appendChild(this.element);
-    window.addEventListener('keydown', this.handleKeyDown);
-    this.element.addEventListener('click', (e) => {
-      if (e.target === this.element) {
-        this.close();
+  async open(trigger?: HTMLElement | null) {
+    if (this.dialog && !this.dialog.closed) return;
+    const dialogEl = this.element.firstElementChild as HTMLElement | null;
+    this.dialog = openDialog<unknown>({
+      backdrop: this.element,
+      dialog: dialogEl,
+      inertTarget: document.querySelector('#nextended-collection-container') as HTMLElement | null,
+      trigger: trigger ?? null,
+      fallbackTrigger: trigger ?? null,
+      initialFocus: '#currRevSelect',
+      abortValue: 'abort',
+      onClose: () => {
+        this.dialog = null;
       }
     });
     await this.init();
   }
 
   close() {
-    window.removeEventListener('keydown', this.handleKeyDown);
-    this.element.remove();
+    if (this.dialog && !this.dialog.closed) {
+      this.dialog.close();
+    } else {
+      this.element.remove();
+    }
   }
 }
