@@ -162,11 +162,6 @@ export class ProgressBarComponent {
     this.render();
   }
 
-  incrementProgress() {
-    this.progress++;
-    this.render();
-  }
-
   setStatus(status: ProgressBarStatus) {
     this.status = status;
     const statusLabels: Record<ProgressBarStatus, string> = {

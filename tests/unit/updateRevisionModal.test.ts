@@ -74,10 +74,11 @@ function deferred<T>(): {
 }
 
 const makeModal = async (
-  currentMods: CollectionModFile[] = []
+  _currentMods: CollectionModFile[] = []
 ): Promise<{ modal: UpdateRevisionModalComponent; onDownloadDiff: ReturnType<typeof vi.fn> }> => {
+  void _currentMods;
   const onDownloadDiff = vi.fn();
-  const modal = new UpdateRevisionModalComponent(DOMAIN, SLUG, currentMods, onDownloadDiff);
+  const modal = new UpdateRevisionModalComponent(DOMAIN, SLUG, onDownloadDiff);
   await modal.open();
   return { modal, onDownloadDiff };
 };

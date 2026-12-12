@@ -9,7 +9,6 @@ export class UpdateRevisionModalComponent {
   element: HTMLElement;
   private domainName: string;
   private collectionSlug: string;
-  private currentMods: CollectionModFile[];
   private onDownloadDiff: (modsToDownload: CollectionModFile[]) => void;
 
   private currentSelect!: HTMLSelectElement;
@@ -28,12 +27,10 @@ export class UpdateRevisionModalComponent {
   constructor(
     domainName: string,
     collectionSlug: string,
-    currentMods: CollectionModFile[],
     onDownloadDiff: (modsToDownload: CollectionModFile[]) => void
   ) {
     this.domainName = domainName;
     this.collectionSlug = collectionSlug;
-    this.currentMods = currentMods;
     this.onDownloadDiff = onDownloadDiff;
 
     this.element = document.createElement('div');

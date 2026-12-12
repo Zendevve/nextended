@@ -175,7 +175,6 @@ export class CollectionToolbarComponent {
       const modal = new UpdateRevisionModalComponent(
         this.domainName,
         this.collectionSlug,
-        this.mods.all,
         (modsToDownload) => {
           void this.onStartDownload(modsToDownload, { source: 'revision', historyTier: null });
         }

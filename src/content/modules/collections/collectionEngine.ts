@@ -110,9 +110,16 @@ export class CollectionEngine {
     if (!data || !data.modFiles || data.modFiles.length === 0) {
       this.element.innerHTML = `
         <div class="w-full text-center py-2 text-xs font-semibold text-red-400 uppercase tracking-wider">
-          Failed to fetch mods for collection "${this.collectionSlug}".
+          Failed to fetch mods for collection "${escapeHtml(this.collectionSlug)}".
+        </div>
+        <div class="w-full text-center pb-2">
+          <button type="button" class="nextended-btn nextended-btn--primary" id="collectionRetryBtn">Retry</button>
         </div>
       `;
+      this.element.querySelector('#collectionRetryBtn')?.addEventListener('click', () => {
+        if (this.disposed) return;
+        void this.init();
+      });
       return;
     }
 
@@ -536,10 +543,7 @@ export class CollectionEngine {
     if (failedMods.length > 0) {
       this.console.log(`Completed with ${failedMods.length} failed mod(s):`, LogType.ERROR);
       failedMods.forEach((m) => {
-        this.console.log(
-          `• ${escapeHtml(m.file.mod.name || m.file.name || 'Unknown mod')}`,
-          LogType.ERROR
-        );
+        this.console.log(`• ${m.file.mod.name || m.file.name || 'Unknown mod'}`, LogType.ERROR);
       });
     }
     this.console.log(

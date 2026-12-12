@@ -610,6 +610,26 @@ describe('CollectionEngine review gate, decisions, and finish summary', () => {
     expect(engine.lastBatch!.buckets.handedOff).toBe(2);
     expect(resolveSpy).toHaveBeenCalledTimes(3);
   });
+
+  it('offers a Retry when the initial collection fetch fails and recovers through it', async () => {
+    const mods = [makeMod(1)];
+    const fetchSpy = vi.spyOn(GraphQLClient, 'fetchCollectionMods');
+    fetchSpy.mockResolvedValueOnce(null as never);
+    fetchSpy.mockResolvedValue({ externalResources: [], modFiles: mods } as never);
+    const engine = new CollectionEngine(DOMAIN, SLUG, 1);
+    document.body.appendChild(engine.element);
+
+    await engine.init();
+
+    const retry = engine.element.querySelector<HTMLElement>('#collectionRetryBtn');
+    expect(retry).not.toBeNull();
+    expect(engine.element.textContent).toContain('Failed to fetch mods');
+
+    retry!.click();
+    await flush();
+
+    expect(engine.element.querySelector('#mainDownloadBtn')).not.toBeNull();
+  });
 });
 
 describe('ProgressBarComponent halted status', () => {

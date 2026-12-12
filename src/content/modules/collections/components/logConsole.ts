@@ -50,7 +50,13 @@ export class LogConsoleComponent {
     }
 
     const time = new Date().toLocaleTimeString();
-    row.innerHTML = `<span style="opacity: 0.85;">[${time}]</span> <span class="log-msg">${message}</span>`;
+    const timeSpan = document.createElement('span');
+    timeSpan.style.opacity = '0.85';
+    timeSpan.textContent = `[${time}]`;
+    const msgSpan = document.createElement('span');
+    msgSpan.className = 'log-msg';
+    msgSpan.textContent = message;
+    row.append(timeSpan, document.createTextNode(' '), msgSpan);
 
     this.logContainer.appendChild(row);
     this.logContainer.scrollTop = this.logContainer.scrollHeight;
