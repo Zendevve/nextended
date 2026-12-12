@@ -13,6 +13,28 @@ export type HistoryTier = 'all' | 'mandatory' | 'optional';
 
 export type BatchTerminalKind = 'clean' | 'with-failures' | 'stopped' | 'halted';
 
+/**
+ * Outcome of a start request, returned to the toolbar that owns the
+ * Select Mods dialog. A select-path review cancel asks the toolbar to
+ * reopen that dialog with the selection intact; a teardown-disposed
+ * abort suppresses reopening and focus return entirely.
+ */
+export type StartOutcome =
+  | { kind: 'completed' }
+  | { kind: 'aborted' }
+  | { kind: 'disposed' }
+  | { kind: 'reopen-select'; selectedIds: Set<number> };
+
+export interface StartBatchOptions {
+  source: BatchSource;
+  historyTier: HistoryTier | null;
+  selectedIds?: Set<number>;
+  carriedBuckets?: BatchBuckets;
+  fullScopeMods?: CollectionModFile[];
+  indexOffset?: number;
+  startOverPending?: boolean;
+}
+
 export interface BatchBuckets {
   handedOff: number;
   historySkipped: number;

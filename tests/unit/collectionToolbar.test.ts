@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { CollectionToolbarComponent } from '../../src/content/modules/collections/components/collectionToolbar';
 import { CollectionModFile } from '../../src/common/types';
+import { StorageManager } from '../../src/common/storage';
 
 const makeMod = (fileId: number, optional: boolean): CollectionModFile => ({
   fileId,
@@ -143,5 +144,72 @@ describe('CollectionToolbarComponent disclosure menu and status line', () => {
 
     // Listeners are gone: the menu state no longer reacts to document events.
     expect(btn.getAttribute('aria-expanded')).toBe('true');
+  });
+});
+
+describe('CollectionToolbarComponent clear saved progress', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    localStorage.clear();
+  });
+
+  async function seedTwoCollections(): Promise<void> {
+    await StorageManager.setHistory({
+      skyrim: { 'test-collection': { all: [1], mandatory: [], optional: [] } },
+      'other-game': { other: { all: [9], mandatory: [], optional: [] } }
+    });
+  }
+
+  async function openClearDialog(toolbar: CollectionToolbarComponent): Promise<void> {
+    caret(toolbar).click();
+    toolbar.element.querySelector<HTMLElement>('#btnClearHistory')!.click();
+    await flushBind();
+    expect(document.querySelector('#nd-clear-keep')).not.toBeNull();
+  }
+
+  it('keeps history untouched when the confirmation is declined, with focus on Keep first', async () => {
+    await seedTwoCollections();
+    const toolbar = await makeToolbar();
+
+    await openClearDialog(toolbar);
+    expect(document.activeElement?.id).toBe('nd-clear-keep');
+
+    document.querySelector<HTMLElement>('#nd-clear-keep')!.click();
+    await flushBind();
+
+    const history = await StorageManager.getHistory();
+    expect(history.skyrim['test-collection'].all).toEqual([1]);
+    expect(statusLine(toolbar).hidden).toBe(true);
+  });
+
+  it('clears only this collection on confirm and reports on the panel status line', async () => {
+    await seedTwoCollections();
+    const toolbar = await makeToolbar();
+
+    await openClearDialog(toolbar);
+    document.querySelector<HTMLElement>('#nd-clear-confirm')!.click();
+    await flushBind();
+    await flushBind();
+
+    const history = await StorageManager.getHistory();
+    expect(history.skyrim['test-collection']).toBeUndefined();
+    expect(history['other-game'].other.all).toEqual([9]);
+    expect(statusLine(toolbar).textContent).toContain('Saved progress cleared');
+    expect(document.activeElement).toBe(caret(toolbar));
+  });
+
+  it('reports failure on the status line and leaves history in place when the write fails', async () => {
+    await seedTwoCollections();
+    const toolbar = await makeToolbar();
+    vi.spyOn(StorageManager, 'setHistory').mockRejectedValueOnce(new Error('quota exceeded'));
+
+    await openClearDialog(toolbar);
+    document.querySelector<HTMLElement>('#nd-clear-confirm')!.click();
+    await flushBind();
+    await flushBind();
+
+    expect(statusLine(toolbar).textContent).toContain('could not be cleared');
+    const history = await StorageManager.getHistory();
+    expect(history.skyrim['test-collection'].all).toEqual([1]);
   });
 });

@@ -2,6 +2,7 @@ import { CollectionModFile } from '../../../../common/types';
 import { Logger } from '../../../../common/logger';
 import { escapeHtml } from '../utils/escapeHtml';
 import { openDialog, DialogHandle } from './dialogHost';
+import { formatSize } from '../utils/formatSize';
 
 /** A single checked file as serialized into a selection JSON document. */
 export interface SelectionFileEntry {
@@ -89,11 +90,6 @@ export class SelectModsModalComponent {
     const segments = window.location.pathname.split('/').filter(Boolean);
     if (segments.length >= 3 && segments[1] === 'collections') return segments[2];
     return 'collection';
-  }
-
-  private formatSize(kb: number): string {
-    const mb = kb / 1024;
-    return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(2)} MB`;
   }
 
   private renderInitialHTML() {
@@ -294,7 +290,7 @@ export class SelectModsModalComponent {
         <span class="text-neutral-moderate w-8">#${idx + 1}</span>
         <span class="font-semibold flex-1 nextended-select-row-name" title="${escapeHtml(mod.file.mod.name)}">${escapeHtml(mod.file.mod.name)}</span>
         <span class="text-neutral-moderate flex-1 nextended-select-row-name" title="${escapeHtml(mod.file.name)}">${escapeHtml(mod.file.name)}</span>
-        <span class="w-16 text-right">${this.formatSize(mod.file.size)}</span>
+        <span class="w-16 text-right">${formatSize(mod.file.size)}</span>
         <span class="px-1.5 py-0.5 rounded text-[10px] ${mod.optional ? 'bg-surface-low border border-neutral-moderate' : 'bg-primary-moderate text-white'}">${mod.optional ? 'OPT' : 'REQ'}</span>
       `;
       const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
@@ -450,7 +446,7 @@ export class SelectModsModalComponent {
       totalKb += mod.file.size;
     }
     this.selectedCountEl.textContent = `${count} mods selected`;
-    this.totalSizeEl.textContent = this.formatSize(totalKb);
+    this.totalSizeEl.textContent = formatSize(totalKb);
   }
 
   private buildExportFileName(): string {

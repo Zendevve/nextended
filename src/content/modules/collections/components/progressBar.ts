@@ -31,6 +31,25 @@ export class ProgressBarComponent {
     return this.status === ProgressBarStatus.PAUSED;
   }
 
+  /** The pause/resume button element, for focus return from dialogs opened mid-batch. */
+  pauseControl(): HTMLElement | null {
+    return this.playPauseBtn ?? null;
+  }
+
+  focusPauseControl(): void {
+    const el = this.pauseControl();
+    if (!el) return;
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      try {
+        el.focus();
+      } catch {
+        // Nothing useful to land on.
+      }
+    }
+  }
+
   private progressBarFill!: HTMLElement;
   private progressBarProgress!: HTMLElement;
   private progressBarTextCenter!: HTMLElement;

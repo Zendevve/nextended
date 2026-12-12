@@ -3,12 +3,14 @@ import { StorageManager } from '../../../../common/storage';
 import { SelectModsModalComponent } from './selectModsModal';
 import { FileMatcher } from '../utils/fileMatcher';
 import { UpdateRevisionModalComponent } from './updateRevisionModal';
-import { BatchSource, HistoryTier } from '../utils/batchState';
+import { StartBatchOptions, StartOutcome } from '../utils/batchState';
+import { openClearHistoryDialog } from './decisionDialogs';
+import { Logger } from '../../../../common/logger';
 
 export type StartDownloadHandler = (
   mods: CollectionModFile[],
-  options: { source: BatchSource; historyTier: HistoryTier | null }
-) => void;
+  options: StartBatchOptions
+) => Promise<StartOutcome>;
 
 export class CollectionToolbarComponent {
   element: HTMLElement;
@@ -104,6 +106,9 @@ export class CollectionToolbarComponent {
             <button class="px-3 py-2 text-left hover:bg-surface-mid" id="btnUpdateDiffModal">
               Update Collection Revision...
             </button>
+            <button class="px-3 py-2 text-left hover:bg-surface-mid flex justify-between items-center nextended-danger-item" id="btnClearHistory">
+              <span>Clear Saved Progress...</span>
+            </button>
           </div>
         </div>
       </div>
@@ -147,25 +152,22 @@ export class CollectionToolbarComponent {
     this.menuBtn.parentElement?.addEventListener('focusout', this.onMenuFocusOut);
 
     this.allBtn.addEventListener('click', () => {
-      this.onStartDownload(this.mods.all, { source: 'all', historyTier: 'all' });
+      void this.onStartDownload(this.mods.all, { source: 'all', historyTier: 'all' });
     });
 
     this.element.querySelector('#btnMandatory')?.addEventListener('click', () => {
       this.setMenuOpen(false);
-      this.onStartDownload(this.mods.mandatory, { source: 'mandatory', historyTier: 'mandatory' });
+      void this.onStartDownload(this.mods.mandatory, { source: 'mandatory', historyTier: 'mandatory' });
     });
 
     this.element.querySelector('#btnOptional')?.addEventListener('click', () => {
       this.setMenuOpen(false);
-      this.onStartDownload(this.mods.optional, { source: 'optional', historyTier: 'optional' });
+      void this.onStartDownload(this.mods.optional, { source: 'optional', historyTier: 'optional' });
     });
 
     this.element.querySelector('#btnSelectModal')?.addEventListener('click', () => {
       this.setMenuOpen(false);
-      const modal = new SelectModsModalComponent(this.mods.all, (selected) => {
-        this.onStartDownload(selected, { source: 'select', historyTier: null });
-      });
-      modal.open(this.menuBtn);
+      this.openSelectModal();
     });
 
     this.element.querySelector('#btnUpdateDiffModal')?.addEventListener('click', () => {
@@ -175,10 +177,34 @@ export class CollectionToolbarComponent {
         this.collectionSlug,
         this.mods.all,
         (modsToDownload) => {
-          this.onStartDownload(modsToDownload, { source: 'revision', historyTier: null });
+          void this.onStartDownload(modsToDownload, { source: 'revision', historyTier: null });
         }
       );
       modal.open(this.menuBtn);
+    });
+
+    this.element.querySelector('#btnClearHistory')?.addEventListener('click', async () => {
+      this.setMenuOpen(false);
+      const container = this.element.closest('#nextended-collection-container') as HTMLElement | null;
+      const choice = await openClearHistoryDialog({
+        inertTarget: container,
+        trigger: this.menuBtn,
+        fallbackTrigger: this.menuBtn
+      });
+      if (choice !== 'clear') return;
+      try {
+        const history = await StorageManager.getHistory();
+        const domainHistory = history[this.domainName];
+        if (domainHistory && domainHistory[this.collectionSlug]) {
+          delete domainHistory[this.collectionSlug];
+          await StorageManager.setHistory(history);
+        }
+        this.setStatus('Saved progress cleared for this collection');
+        Logger.info('Cleared saved download history for this collection.');
+      } catch (err) {
+        Logger.error('Failed to clear saved download history:', err);
+        this.setStatus('Saved progress could not be cleared — try again');
+      }
     });
 
     this.importBtn.addEventListener('click', () => {
@@ -235,6 +261,35 @@ export class CollectionToolbarComponent {
     document.removeEventListener('click', this.onDocumentClick);
     window.removeEventListener('keydown', this.onDocumentKeyDown);
     this.menuBtn?.parentElement?.removeEventListener('focusout', this.onMenuFocusOut);
+  }
+
+  private openSelectModal(initialSelectedIds?: Iterable<number>): void {
+    const modal = new SelectModsModalComponent(
+      this.mods.all,
+      (selected) => {
+        const selectedIds = new Set(selected.map((m) => m.fileId));
+        void this.onStartDownload(selected, { source: 'select', historyTier: null, selectedIds }).then(
+          (outcome) => {
+            if (outcome.kind === 'reopen-select') this.openSelectModal(outcome.selectedIds);
+          }
+        );
+      },
+      initialSelectedIds
+    );
+    modal.open(this.menuBtn);
+  }
+
+  /** The primary download button, for focus return from engine dialogs. */
+  mainDownloadButton(): HTMLElement {
+    return this.allBtn;
+  }
+
+  focusMainDownload(): void {
+    try {
+      this.allBtn.focus({ preventScroll: true });
+    } catch {
+      this.allBtn.focus();
+    }
   }
 
   updateMods(mods: { all: CollectionModFile[]; mandatory: CollectionModFile[]; optional: CollectionModFile[] }) {

@@ -12,25 +12,38 @@ import {
   BatchSource,
   BatchTerminalRecord,
   HistoryTier,
+  StartBatchOptions,
+  StartOutcome,
   adjustCarriedBuckets,
   bucketTotal,
   emptyBuckets,
+  historyIntersectionCount,
   isCriticalResolutionError,
   resolveTerminal,
   shouldAutoClearHistory
 } from './utils/batchState';
+import { openFailureDialog, openResumeDialog, openReviewDialog } from './components/decisionDialogs';
+import { FinishSummaryComponent } from './components/finishSummary';
+import { formatSize } from './utils/formatSize';
+import { escapeHtml } from './utils/escapeHtml';
 
-export type { BatchSource, HistoryTier, BatchBuckets, BatchTerminalKind, BatchTerminalRecord } from './utils/batchState';
+export type {
+  BatchSource,
+  HistoryTier,
+  BatchBuckets,
+  BatchTerminalKind,
+  BatchTerminalRecord,
+  StartBatchOptions,
+  StartOutcome
+} from './utils/batchState';
 
-export interface StartBatchOptions {
-  source: BatchSource;
-  historyTier: HistoryTier | null;
-  selectedIds?: Set<number>;
-  carriedBuckets?: BatchBuckets;
-  fullScopeMods?: CollectionModFile[];
-  indexOffset?: number;
-  startOverPending?: boolean;
-}
+const SCOPE_LABELS: Record<string, string> = {
+  all: 'All mods in this collection',
+  mandatory: 'Mandatory mods only',
+  optional: 'Optional mods only',
+  select: 'Selected mods',
+  revision: 'Updated and added mods from the revision update'
+};
 
 export class CollectionEngine {
   element: HTMLElement;
@@ -47,6 +60,7 @@ export class CollectionEngine {
   private toolbar!: CollectionToolbarComponent;
   private progressBar!: ProgressBarComponent;
   private console!: LogConsoleComponent;
+  private summary!: FinishSummaryComponent;
   private disposedFlag = false;
   private batchActive = false;
 
@@ -69,6 +83,7 @@ export class CollectionEngine {
 
     this.progressBar = new ProgressBarComponent();
     this.console = new LogConsoleComponent();
+    this.summary = new FinishSummaryComponent();
   }
 
   /**
@@ -115,14 +130,13 @@ export class CollectionEngine {
       this.domainName,
       this.collectionSlug,
       this.mods,
-      (modsToDownload, options) => {
-        void this.startBatchDownload(modsToDownload, options);
-      }
+      (modsToDownload, options) => this.startBatchDownload(modsToDownload, options)
     );
 
     this.element.innerHTML = '';
     this.element.appendChild(this.toolbar.element);
     this.element.appendChild(this.progressBar.element);
+    this.element.appendChild(this.summary.element);
     this.element.appendChild(this.console.element);
   }
 
@@ -135,11 +149,55 @@ export class CollectionEngine {
   async startBatchDownload(
     mods: CollectionModFile[],
     options: StartBatchOptions
-  ): Promise<void> {
+  ): Promise<StartOutcome> {
     if (this.batchActive) {
       this.toolbar?.setStatus('Finish or stop the current batch first');
-      return;
+      return { kind: 'aborted' };
     }
+    if (this.disposed) {
+      return { kind: 'disposed' };
+    }
+    if (!mods.length) {
+      this.toolbar?.setStatus('No mods selected to download. Nothing was started.');
+      this.console.log('No mods selected to download. Nothing was started.', LogType.INFO);
+      return { kind: 'aborted' };
+    }
+    this.batchActive = true;
+    try {
+      return await this.runBatch(mods, options);
+    } finally {
+      this.batchActive = false;
+    }
+  }
+
+  private dialogContext(trigger?: HTMLElement | null) {
+    return {
+      inertTarget: this.element,
+      trigger: trigger ?? null,
+      fallbackTrigger: this.toolbar?.mainDownloadButton() ?? null
+    };
+  }
+
+  private continueFromSummary(
+    subset: CollectionModFile[] | undefined,
+    sourceName: 'resume-remaining' | 'retry-failed'
+  ): void {
+    const batch = this.lastBatch;
+    if (!batch || !subset?.length) return;
+    void this.startBatchDownload([...subset], {
+      source: sourceName,
+      historyTier: batch.historyTier,
+      carriedBuckets: { ...batch.buckets },
+      fullScopeMods: [...batch.mods],
+      indexOffset: bucketTotal(adjustCarriedBuckets(batch.buckets)),
+      startOverPending: batch.startOverPending
+    });
+  }
+
+  private async runBatch(
+    mods: CollectionModFile[],
+    options: StartBatchOptions
+  ): Promise<StartOutcome> {
     const { source, historyTier } = options;
     const isContinuation = source === 'resume-remaining' || source === 'retry-failed';
     const fullScopeMods = options.fullScopeMods ?? mods;
@@ -154,8 +212,10 @@ export class CollectionEngine {
       : emptyBuckets();
     const startOverRequested = options.startOverPending ?? false;
     let startOverPending = startOverRequested;
-
-    this.batchActive = true;
+    // Once start-over is chosen (here or at the resume dialog) history
+    // skipping stays disabled for the whole run, even after the pending
+    // flag is consumed by the first successful hand-off.
+    let historySkipEnabled = !startOverPending;
 
     const config = await StorageManager.getConfig();
     const history = await StorageManager.getHistory();
@@ -167,21 +227,65 @@ export class CollectionEngine {
           ? `External downloader (${config.externalDownloader.mode})`
           : 'Browser Download';
 
+    const alreadyDownloaded: number[] =
+      historyTier !== null ? history[this.domainName]?.[this.collectionSlug]?.[historyTier] || [] : [];
+
+    if (!isContinuation) {
+      const reviewChoice = await openReviewDialog(
+        {
+          scopeLabel: SCOPE_LABELS[source] ?? 'Selected mods',
+          modCount: mods.length,
+          totalSizeLabel: formatSize(mods.reduce((acc, m) => acc + (Number(m.file.size) || 0), 0)),
+          destinationLabel
+        },
+        this.dialogContext()
+      );
+      if (this.disposed) return { kind: 'disposed' };
+      if (reviewChoice !== 'start') {
+        if (source === 'select') {
+          return {
+            kind: 'reopen-select',
+            selectedIds: options.selectedIds ?? new Set(mods.map((m) => m.fileId))
+          };
+        }
+        this.toolbar.focusMainDownload();
+        return { kind: 'aborted' };
+      }
+    }
+
+    if (!isContinuation && historyTier !== null && !startOverPending) {
+      const resumeCount = historyIntersectionCount(mods, alreadyDownloaded);
+      if (resumeCount > 0) {
+        const resumeChoice = await openResumeDialog(resumeCount, mods.length, this.dialogContext());
+        if (this.disposed) return { kind: 'disposed' };
+        if (resumeChoice === 'start-over') {
+          startOverPending = true;
+          historySkipEnabled = false;
+        } else if (resumeChoice === 'skip') {
+          startOverPending = false;
+        } else {
+          this.toolbar.focusMainDownload();
+          return { kind: 'aborted' };
+        }
+      }
+    }
+
     const renderProgress = () => {
       this.progressBar.setProgress(bucketTotal(buckets));
     };
 
+    this.summary.clear();
     this.toolbar.element.style.display = 'none';
     this.progressBar.element.style.display = '';
     this.progressBar.setModsCount(fullScopeCount);
     this.progressBar.setStatus(ProgressBarStatus.DOWNLOADING);
     renderProgress();
+    this.progressBar.focusPauseControl();
 
     this.console.log(`Starting batch download of ${mods.length} mods...`, LogType.INFO);
 
-    const alreadyDownloaded: number[] =
-      historyTier !== null ? history[this.domainName]?.[this.collectionSlug]?.[historyTier] || [] : [];
     const failedMods: CollectionModFile[] = [];
+    let collectOnly = false;
     let haltedMod: CollectionModFile | null = null;
     let haltedReason: string | null = null;
     let notAttempted: CollectionModFile[] = [];
@@ -199,7 +303,7 @@ export class CollectionEngine {
         break;
       }
 
-      if (!startOverRequested && historyTier !== null && alreadyDownloaded.includes(mod.fileId)) {
+      if (historySkipEnabled && historyTier !== null && alreadyDownloaded.includes(mod.fileId)) {
         this.console.log(`[${indexStr}] Already downloaded: ${mod.file.name}`, LogType.INFO);
         buckets.historySkipped++;
         renderProgress();
@@ -265,6 +369,22 @@ export class CollectionEngine {
         buckets.failed++;
         failedMods.push(mod);
         renderProgress();
+        if (!collectOnly && !this.disposed && !this.progressBar.isStopped()) {
+          const failureChoice = await openFailureDialog(
+            mod,
+            this.dialogContext(this.progressBar.pauseControl())
+          );
+          if (this.disposed) {
+            notAttempted = mods.slice(i + 1);
+            break;
+          }
+          if (failureChoice === 'continue') {
+            collectOnly = true;
+          } else {
+            notAttempted = mods.slice(i + 1);
+            break;
+          }
+        }
       } else {
         if (isNMM || res.url.startsWith('nxm://')) {
           this.console.log(`[${indexStr}] Sent to Vortex: ${mod.file.name}`);
@@ -339,7 +459,7 @@ export class CollectionEngine {
       await StorageManager.setHistory(history);
     }
 
-    this.lastBatch = {
+    const record: BatchTerminalRecord = {
       mods: [...fullScopeMods],
       historyTier,
       source,
@@ -354,18 +474,47 @@ export class CollectionEngine {
       retryMods,
       terminalKind
     };
-    this.batchActive = false;
+    this.lastBatch = record;
 
-    this.progressBar.setStatus(ProgressBarStatus.FINISHED);
+    if (this.disposed) return { kind: 'disposed' };
+
+    this.progressBar.setStatus(
+      terminalKind === 'halted'
+        ? ProgressBarStatus.HALTED
+        : terminalKind === 'stopped'
+          ? ProgressBarStatus.STOPPED
+          : ProgressBarStatus.FINISHED
+    );
+    if (failedMods.length > 0) {
+      this.console.log(`Completed with ${failedMods.length} failed mod(s):`, LogType.ERROR);
+      failedMods.forEach((m) => {
+        this.console.log(
+          `• ${escapeHtml(m.file.mod.name || m.file.name || 'Unknown mod')}`,
+          LogType.ERROR
+        );
+      });
+    }
     this.console.log(
-      `Batch finished. Completed with ${failedMods.length} errors.`,
-      failedMods.length > 0 ? LogType.ERROR : LogType.INFO
+      terminalKind === 'halted'
+        ? 'Batch halted.'
+        : terminalKind === 'stopped'
+          ? 'Batch stopped.'
+          : 'Batch download finished.',
+      LogType.INFO
     );
 
-    setTimeout(() => {
-      this.progressBar.element.style.display = 'none';
-      this.toolbar.element.style.display = '';
-    }, 4000);
+    this.progressBar.element.style.display = 'none';
+    this.toolbar.element.style.display = '';
+    this.summary.render(record, {
+      onRetryFailed: () => this.continueFromSummary(record.retryMods, 'retry-failed'),
+      onResumeRemaining: () => this.continueFromSummary(record.remainder, 'resume-remaining'),
+      onDismiss: () => {
+        this.summary.clear();
+        this.toolbar.focusMainDownload();
+      }
+    });
+    this.summary.focusPrimary();
+    return { kind: 'completed' };
   }
 
   /**

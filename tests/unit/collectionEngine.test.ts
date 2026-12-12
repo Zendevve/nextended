@@ -60,6 +60,32 @@ async function makeEngine(mods: CollectionModFile[]): Promise<CollectionEngine> 
   return engine;
 }
 
+/**
+ * Start a batch and drive any gate dialogs a user would answer: Skip at
+ * the resume choice, Start at review, Continue at the failure exception.
+ */
+async function startAndSettle(
+  engine: CollectionEngine,
+  mods: CollectionModFile[],
+  options: Parameters<CollectionEngine['startBatchDownload']>[1]
+): Promise<Awaited<ReturnType<CollectionEngine['startBatchDownload']>>> {
+  const promise = engine.startBatchDownload(mods, options);
+  let settled = false;
+  void promise.then(() => {
+    settled = true;
+  });
+  for (let i = 0; i < 100 && !settled; i++) {
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const btn =
+      document.querySelector<HTMLElement>('#nd-resume-skip') ??
+      document.querySelector<HTMLElement>('#nd-review-start') ??
+      document.querySelector<HTMLElement>('#nd-failure-continue');
+    btn?.click();
+  }
+  return promise;
+}
+
 const progressBarOf = (engine: CollectionEngine) =>
   (engine as unknown as { progressBar: ProgressBarComponent }).progressBar;
 
@@ -95,7 +121,7 @@ describe('CollectionEngine batch buckets and terminal record', () => {
     vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('x'));
     const engine = await makeEngine(mods);
 
-    await engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    await startAndSettle(engine, mods, { source: 'mandatory', historyTier: 'mandatory' });
 
     const record = engine.lastBatch;
     expect(record).not.toBeNull();
@@ -118,7 +144,7 @@ describe('CollectionEngine batch buckets and terminal record', () => {
     bar.skipTo = true;
     bar.skipToIndex = 3;
 
-    await engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    await startAndSettle(engine, mods, { source: 'mandatory', historyTier: 'mandatory' });
 
     const record = engine.lastBatch!;
     expect(record.buckets).toEqual({ handedOff: 2, historySkipped: 0, skipToSkipped: 2, failed: 0, halted: 0 });
@@ -136,7 +162,7 @@ describe('CollectionEngine batch buckets and terminal record', () => {
     vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(criticalFailure);
     const engine = await makeEngine(mods);
 
-    await engine.startBatchDownload(mods, {
+    await startAndSettle(engine, mods, {
       source: 'mandatory',
       historyTier: 'mandatory',
       startOverPending: true
@@ -167,7 +193,7 @@ describe('CollectionEngine batch buckets and terminal record', () => {
     });
     resolveSpy.mockResolvedValue(urlFor('x'));
 
-    await engine.startBatchDownload(mods, { source: 'select', historyTier: null });
+    await startAndSettle(engine, mods, { source: 'select', historyTier: null });
 
     const record = engine.lastBatch!;
     expect(record.terminalKind).toBe('stopped');
@@ -188,7 +214,7 @@ describe('CollectionEngine batch buckets and terminal record', () => {
       return urlFor('1');
     });
 
-    await engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    await startAndSettle(engine, mods, { source: 'mandatory', historyTier: 'mandatory' });
 
     const record = engine.lastBatch!;
     expect(record.terminalKind).toBe('stopped');
@@ -204,7 +230,7 @@ describe('CollectionEngine batch buckets and terminal record', () => {
     vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('x'));
     const engine = await makeEngine(mods);
 
-    await engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    await startAndSettle(engine, mods, { source: 'mandatory', historyTier: 'mandatory' });
 
     expect(engine.lastBatch!.terminalKind).toBe('clean');
     expect(engine.lastBatch!.buckets.handedOff).toBe(2);
@@ -219,7 +245,7 @@ describe('CollectionEngine batch buckets and terminal record', () => {
     resolveSpy.mockResolvedValue(urlFor('x'));
     const engine = await makeEngine(mods);
 
-    await engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    await startAndSettle(engine, mods, { source: 'mandatory', historyTier: 'mandatory' });
 
     const record = engine.lastBatch!;
     expect(record.terminalKind).toBe('with-failures');
@@ -238,7 +264,7 @@ describe('CollectionEngine batch buckets and terminal record', () => {
     resolveSpy.mockResolvedValueOnce(criticalFailure);
     const engine = await makeEngine(mods);
 
-    await engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    await startAndSettle(engine, mods, { source: 'mandatory', historyTier: 'mandatory' });
 
     const record = engine.lastBatch!;
     expect(record.terminalKind).toBe('halted');
@@ -254,7 +280,7 @@ describe('CollectionEngine batch buckets and terminal record', () => {
     const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('x'));
     const engine = await makeEngine(mods);
 
-    await engine.startBatchDownload(mods, { source: 'select', historyTier: null });
+    await startAndSettle(engine, mods, { source: 'select', historyTier: null });
 
     const record = engine.lastBatch!;
     expect(record.buckets).toEqual({ handedOff: 2, historySkipped: 0, skipToSkipped: 0, failed: 0, halted: 0 });
@@ -272,7 +298,7 @@ describe('CollectionEngine batch buckets and terminal record', () => {
     resolveSpy.mockResolvedValueOnce(genericFailure);
     const engine = await makeEngine(mods);
 
-    await engine.startBatchDownload(mods, {
+    await startAndSettle(engine, mods, {
       source: 'mandatory',
       historyTier: 'mandatory',
       startOverPending: true
@@ -329,9 +355,11 @@ describe('CollectionEngine batch buckets and terminal record', () => {
 
     const first = engine.startBatchDownload(mods, { source: 'all', historyTier: 'all' });
     await flush();
+    document.querySelector<HTMLElement>('#nd-review-start')?.click();
+    await flush();
     expect(release).not.toBeNull();
 
-    await engine.startBatchDownload(mods, { source: 'all', historyTier: 'all' });
+    await startAndSettle(engine, mods, { source: 'all', historyTier: 'all' });
 
     const statusLine = engine.element.querySelector('.nextended-panel-status');
     expect(statusLine?.textContent).toBe('Finish or stop the current batch first');
@@ -348,6 +376,239 @@ describe('CollectionEngine batch buckets and terminal record', () => {
       failed: 0,
       halted: 0
     });
+  });
+});
+
+describe('CollectionEngine review gate, decisions, and finish summary', () => {
+  const summaryOf = (engine: CollectionEngine) =>
+    engine.element.querySelector<HTMLElement>('.nextended-finish-summary')!;
+
+  const primaryOf = (engine: CollectionEngine) =>
+    engine.element.querySelector<HTMLButtonElement>('[data-summary-primary]')!;
+
+  async function waitForDialog(selector: string): Promise<HTMLElement> {
+    for (let i = 0; i < 50; i++) {
+      const el = document.querySelector<HTMLElement>(selector);
+      if (el) return el;
+      await flush();
+    }
+    throw new Error(`dialog control ${selector} never appeared`);
+  }
+
+  it('aborts at review cancel on a tier path with focus back on Download All and nothing dispatched', async () => {
+    const mods = [makeMod(1)];
+    await StorageManager.setHistory(seedHistory({}));
+    const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('1'));
+    const engine = await makeEngine(mods);
+
+    const promise = engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    await waitForDialog('#nd-review-start');
+    document.querySelector<HTMLElement>('[data-choice="abort"]')!.click();
+    const outcome = await promise;
+
+    expect(outcome).toEqual({ kind: 'aborted' });
+    expect(resolveSpy).not.toHaveBeenCalled();
+    expect(engine.lastBatch).toBeNull();
+    expect(document.activeElement?.id).toBe('mainDownloadBtn');
+  });
+
+  it('returns reopen-select with the selection intact when review is cancelled on the select path', async () => {
+    const mods = [makeMod(2), makeMod(3)];
+    await StorageManager.setHistory(seedHistory({}));
+    const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('x'));
+    const engine = await makeEngine(mods);
+
+    const promise = engine.startBatchDownload(mods, {
+      source: 'select',
+      historyTier: null,
+      selectedIds: new Set([2, 3])
+    });
+    await waitForDialog('#nd-review-start');
+    document.querySelector<HTMLElement>('[data-choice="abort"]')!.click();
+    const outcome = await promise;
+
+    expect(outcome.kind).toBe('reopen-select');
+    if (outcome.kind === 'reopen-select') {
+      expect(outcome.selectedIds).toEqual(new Set([2, 3]));
+    }
+    expect(resolveSpy).not.toHaveBeenCalled();
+  });
+
+  it('honours Start over at the resume choice and re-downloads the counted mod', async () => {
+    const mods = [makeMod(1), makeMod(2)];
+    await StorageManager.setHistory(seedHistory({ mandatory: [1] }));
+    const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('x'));
+    const engine = await makeEngine(mods);
+
+    const promise = engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    (await waitForDialog('#nd-review-start')).click();
+    const skipBtn = await waitForDialog('#nd-resume-skip');
+    expect(document.activeElement?.id).toBe('nd-resume-skip');
+    document.querySelector<HTMLElement>('#nd-resume-startover')!.click();
+    const outcome = await promise;
+
+    expect(outcome).toEqual({ kind: 'completed' });
+    expect(engine.lastBatch!.buckets).toEqual({
+      handedOff: 2,
+      historySkipped: 0,
+      skipToSkipped: 0,
+      failed: 0,
+      halted: 0
+    });
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+    expect(await bucketOf('mandatory')).toEqual([]);
+  });
+
+  it('leaves history untouched when the resume dialog is dismissed', async () => {
+    const mods = [makeMod(1), makeMod(2)];
+    await StorageManager.setHistory(seedHistory({ mandatory: [1] }));
+    const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('x'));
+    const engine = await makeEngine(mods);
+
+    const promise = engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    (await waitForDialog('#nd-review-start')).click();
+    await waitForDialog('#nd-resume-skip');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const outcome = await promise;
+
+    expect(outcome).toEqual({ kind: 'aborted' });
+    expect(resolveSpy).not.toHaveBeenCalled();
+    expect(await bucketOf('mandatory')).toEqual([1]);
+    expect(engine.lastBatch).toBeNull();
+  });
+
+  it('collects later failures silently after Continue and names them in the summary', async () => {
+    const mods = [makeMod(1), makeMod(2), makeMod(3)];
+    await StorageManager.setHistory(seedHistory({}));
+    const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl');
+    resolveSpy.mockResolvedValueOnce(genericFailure);
+    resolveSpy.mockResolvedValueOnce(genericFailure);
+    resolveSpy.mockResolvedValue(urlFor('3'));
+    const engine = await makeEngine(mods);
+
+    const promise = engine.startBatchDownload(mods, { source: 'select', historyTier: null });
+    (await waitForDialog('#nd-review-start')).click();
+    (await waitForDialog('#nd-failure-continue')).click();
+    const outcome = await promise;
+
+    expect(outcome).toEqual({ kind: 'completed' });
+    expect(document.querySelector('#nd-failure-continue')).toBeNull();
+    const summary = summaryOf(engine);
+    expect(summary.hidden).toBe(false);
+    expect(summary.textContent).toContain('Batch finished with failures');
+    expect(summary.textContent).toContain('Failed:');
+    expect(summary.textContent).toContain('Mod 1');
+    expect(summary.textContent).toContain('Mod 2');
+    expect(primaryOf(engine).textContent).toContain('Retry failed (2)');
+    expect(document.activeElement).toBe(primaryOf(engine));
+  });
+
+  it('stops the batch from the failure exception and offers Resume remaining', async () => {
+    const mods = [makeMod(1), makeMod(2)];
+    await StorageManager.setHistory(seedHistory({}));
+    vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(genericFailure);
+    const engine = await makeEngine(mods);
+
+    const promise = engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    (await waitForDialog('#nd-review-start')).click();
+    (await waitForDialog('#nd-failure-stop')).click();
+    await promise;
+
+    const record = engine.lastBatch!;
+    expect(record.terminalKind).toBe('stopped');
+    expect(record.failures.map((m) => m.fileId)).toEqual([1]);
+    expect(record.remainder.map((m) => m.fileId)).toEqual([1, 2]);
+    expect(primaryOf(engine).textContent).toContain('Resume remaining (2)');
+    expect(summaryOf(engine).textContent).toContain('Batch stopped');
+  });
+
+  it('halts on a critical blocker with no dialog and a named cause in the summary', async () => {
+    const mods = [makeMod(1), makeMod(2)];
+    await StorageManager.setHistory(seedHistory({}));
+    vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(criticalFailure);
+    const engine = await makeEngine(mods);
+
+    const promise = engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    (await waitForDialog('#nd-review-start')).click();
+    await promise;
+
+    expect(document.querySelector('#nd-failure-continue')).toBeNull();
+    expect(summaryOf(engine).textContent).toContain('Batch halted');
+    expect(summaryOf(engine).textContent).toContain('Cloudflare');
+    expect(engine.element.querySelector('#progressBarTextCenter')?.textContent).toBe('Halted');
+  });
+
+  it('settles to disposed with no reopen when teardown happens during review', async () => {
+    const mods = [makeMod(1)];
+    await StorageManager.setHistory(seedHistory({}));
+    const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('1'));
+    const engine = await makeEngine(mods);
+
+    const promise = engine.startBatchDownload(mods, {
+      source: 'select',
+      historyTier: null,
+      selectedIds: new Set([1])
+    });
+    await waitForDialog('#nd-review-start');
+
+    engine.dispose();
+    const outcome = await promise;
+
+    expect(outcome).toEqual({ kind: 'disposed' });
+    expect(document.querySelector('#nd-review-start')).toBeNull();
+    expect(resolveSpy).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty start on the panel status line with no dialog', async () => {
+    const engine = await makeEngine([makeMod(1)]);
+
+    const outcome = await engine.startBatchDownload([], { source: 'mandatory', historyTier: 'mandatory' });
+
+    expect(outcome).toEqual({ kind: 'aborted' });
+    expect(document.querySelector('#nd-review-start')).toBeNull();
+    expect(engine.element.querySelector('.nextended-panel-status')?.textContent).toContain(
+      'No mods selected'
+    );
+  });
+
+  it('dismisses a clean summary back to Download All focus', async () => {
+    const mods = [makeMod(1)];
+    await StorageManager.setHistory(seedHistory({}));
+    vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('1'));
+    const engine = await makeEngine(mods);
+
+    await startAndSettle(engine, mods, { source: 'mandatory', historyTier: 'mandatory' });
+    expect(summaryOf(engine).hidden).toBe(false);
+    expect(primaryOf(engine).textContent).toBe('Dismiss');
+
+    primaryOf(engine).click();
+
+    expect(summaryOf(engine).hidden).toBe(true);
+    expect(document.activeElement?.id).toBe('mainDownloadBtn');
+  });
+
+  it('retries failed mods from the summary without another review', async () => {
+    const mods = [makeMod(1), makeMod(2)];
+    await StorageManager.setHistory(seedHistory({}));
+    const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl');
+    resolveSpy.mockResolvedValueOnce(genericFailure);
+    resolveSpy.mockResolvedValue(urlFor('x'));
+    const engine = await makeEngine(mods);
+
+    const promise = engine.startBatchDownload(mods, { source: 'mandatory', historyTier: 'mandatory' });
+    (await waitForDialog('#nd-review-start')).click();
+    (await waitForDialog('#nd-failure-continue')).click();
+    await promise;
+    expect(engine.lastBatch!.terminalKind).toBe('with-failures');
+
+    primaryOf(engine).click();
+    for (let i = 0; i < 50 && engine.lastBatch?.terminalKind !== 'clean'; i++) {
+      await flush();
+    }
+
+    expect(engine.lastBatch!.terminalKind).toBe('clean');
+    expect(engine.lastBatch!.buckets.handedOff).toBe(2);
+    expect(resolveSpy).toHaveBeenCalledTimes(3);
   });
 });
 
