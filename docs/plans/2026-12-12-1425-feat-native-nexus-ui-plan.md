@@ -445,7 +445,7 @@ Recorded 2026-12-12 on branch `feat/native-nexus-ui`. Code-based checks all pass
 ### Performed
 
 - Syntax: `node --check` clean on all 12 manifest-listed scripts.
-- Token parity: 67 `--nc-*` tokens, identical names and values in both stylesheets; no undefined `var()` references; no hex literals remain in rule bodies; CSS brace balance clean.
+- Token parity: 66 `--nc-*` tokens, identical names and values in both stylesheets; no undefined `var()` references; no hex literals remain in rule bodies; CSS brace balance clean. (Post-record review wired the spacing scale into margin/padding/gap declarations, added `--nc-radius-2xs`, and removed the unused `--nc-success`/`--nc-info` pair; pixel values unchanged.)
 - Legacy-string gate: zero hits for the legacy product name or stale versions on user-visible surfaces (internal `root.NexusCore` identifiers excluded).
 - Logical properties: no physical direction-dependent properties remain in either stylesheet (switch-knob transform carries an explicit RTL flip rule).
 - Behaviour parity (diff audit vs `c9e3bbd`): touches only U1–U6 files plus this plan; settings keys, `data-path` bindings, storage keys/shapes, destinations, and manifest structure unchanged; click-interception exclusion and native-click yield rule byte-unchanged. Sole behaviour exemption: popup Reset/Clear History two-step confirmation (KTD4).

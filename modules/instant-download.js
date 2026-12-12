@@ -130,7 +130,6 @@
     // State colours read the token foundation where the button sits under an
     // injected root; the literal fallbacks carry host-owned and shadow-DOM
     // buttons (the slow-download button), which document tokens cannot reach.
-    // Fallbacks are the measured U6 values for AA on Nexus button surfaces.
     const states = {
       waiting: { text: 'Please wait…', color: 'var(--nc-state-waiting, #f59e0b)' },
       downloading: { text: 'Downloading…', color: 'var(--nc-state-downloading, #22c55e)' },

@@ -26,8 +26,6 @@
   --nc-danger-text: #fca5a5;
   --nc-danger-solid: #b91c1c;
   --nc-danger-solid-hover: #7f1d1d;
-  --nc-success: #4ade80;
-  --nc-info: #38bdf8;
   --nc-diff-added: #38bdf8;
   --nc-diff-updated: #4ade80;
   --nc-diff-removed: #f87171;
@@ -36,6 +34,7 @@
   --nc-radius-sm: 6px;
   --nc-radius-md: 8px;
   --nc-radius-lg: 10px;
+  --nc-radius-2xs: 4px;
   --nc-radius-full: 999px;
   --nc-space-1: 4px;
   --nc-space-2: 8px;
@@ -82,7 +81,7 @@
   background: var(--nc-surface-hover) !important;
   color: var(--nc-text-strong) !important;
   border: 1px solid var(--nc-border-checked) !important;
-  margin-inline-start: 8px;
+  margin-inline-start: var(--nc-space-2);
 }
 
 @media (hover: hover) {
@@ -98,7 +97,7 @@
 .nc-archive-ul {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--nc-space-2);
   list-style: none;
   padding: 0;
   margin: 0;
@@ -113,8 +112,8 @@
 
 /* Standalone Nexus Error Page Auto-Recovery Banner */
 .nc-error-banner {
-  margin: 24px auto;
-  padding: 14px 16px;
+  margin: var(--nc-space-5) auto;
+  padding: 14px var(--nc-space-4);
   max-width: 640px;
   background: var(--nc-surface-banner);
   color: var(--nc-text);
@@ -134,7 +133,7 @@
   z-index: 2147483646;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--nc-space-2);
   max-width: 380px;
   pointer-events: none;
   font-family: var(--nc-font-sans);
@@ -202,8 +201,8 @@
    Collection Batch Downloader Panel
    ========================================================================== */
 .nc-col-panel {
-  margin-top: 16px;
-  padding: 16px;
+  margin-top: var(--nc-space-4);
+  padding: var(--nc-space-4);
   background: var(--nc-bg-panel);
   color: var(--nc-text);
   border: 1px solid var(--nc-border);
@@ -225,7 +224,7 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 12px;
+  padding: var(--nc-space-3);
   font-size: var(--nc-text-base);
   color: var(--nc-text-muted);
 }
@@ -247,7 +246,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--nc-space-3);
   font-size: var(--nc-text-base);
   color: var(--nc-danger-text);
 }
@@ -266,7 +265,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--nc-space-2);
 }
 
 .nc-col-badge {
@@ -274,7 +273,7 @@
   font-weight: var(--nc-weight-bold);
   letter-spacing: 0.08em;
   padding: 3px 6px;
-  border-radius: 4px;
+  border-radius: var(--nc-radius-2xs);
   background: var(--nc-primary-bg);
   color: var(--nc-on-primary);
 }
@@ -286,6 +285,7 @@
 }
 
 .nc-col-meta {
+  font-variant-numeric: tabular-nums;
   font-size: var(--nc-text-sm);
   color: var(--nc-text-muted);
 }
@@ -300,7 +300,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--nc-space-3);
 }
 
 .nc-segmented {
@@ -321,7 +321,7 @@
   font-size: var(--nc-text-sm);
   font-weight: var(--nc-weight-medium);
   color: var(--nc-text-muted);
-  border-radius: 4px;
+  border-radius: var(--nc-radius-2xs);
   cursor: pointer;
   user-select: none;
   margin: 0;
@@ -342,9 +342,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--nc-space-2);
   min-height: 34px;
-  padding: 6px 12px;
+  padding: 6px var(--nc-space-3);
   border-radius: var(--nc-radius-sm);
   font-size: var(--nc-text-sm);
   font-weight: var(--nc-weight-semibold);
@@ -420,9 +420,10 @@
 
 #ncSelectedCount { font-variant-numeric: tabular-nums; }
 .nc-pill {
+  font-variant-numeric: tabular-nums;
   font-size: var(--nc-text-xs);
   font-weight: var(--nc-weight-bold);
-  padding: 2px 8px;
+  padding: 2px var(--nc-space-2);
   border-radius: var(--nc-radius-full);
   background: var(--nc-bg-deep);
   color: var(--nc-text-strong);
@@ -445,7 +446,7 @@
   background: var(--nc-surface-card);
   border: 1px solid var(--nc-border);
   border-radius: var(--nc-radius-sm);
-  padding: 4px;
+  padding: var(--nc-space-1);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
   z-index: 999;
 }
@@ -456,10 +457,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 10px;
+  padding: var(--nc-space-2) 10px;
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--nc-radius-2xs);
   color: var(--nc-text-emphasis);
   font-size: var(--nc-text-sm);
   font-weight: var(--nc-weight-medium);
@@ -481,7 +482,7 @@
 .nc-dropdown__sep {
   height: 1px;
   background: var(--nc-surface-hover);
-  margin: 4px 0;
+  margin: var(--nc-space-1) 0;
 }
 
 /* Progress Area */
@@ -493,7 +494,7 @@
 
 .nc-progress-row {
   display: flex;
-  gap: 8px;
+  gap: var(--nc-space-2);
   align-items: stretch;
 }
 
@@ -509,19 +510,21 @@
 
 .nc-progress-bar__fill {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset-block: 0;
+  inset-inline-start: 0;
   background: var(--nc-progress-fill);
   transition: width 0.25s ease;
 }
 
 .nc-progress-bar__overlay {
+  font-variant-numeric: tabular-nums;
   position: relative;
   z-index: 1;
   height: 100%;
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   align-items: center;
-  padding: 0 12px;
+  padding: 0 var(--nc-space-3);
   font-size: var(--nc-text-sm);
   font-weight: var(--nc-weight-semibold);
   color: var(--nc-text-strong);
@@ -544,6 +547,7 @@
 }
 
 .nc-col-panel .nc-wait-status {
+  font-variant-numeric: tabular-nums;
   flex: 1 1 100%;
   margin: 0;
   font-size: var(--nc-text-sm);
@@ -575,13 +579,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px;
+  gap: var(--nc-space-2);
 }
 
 .nc-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--nc-space-1);
   font-size: var(--nc-text-xs);
   color: var(--nc-text-muted);
   margin: 0;
@@ -595,7 +599,7 @@
   color: var(--nc-text-strong);
   border: 1px solid var(--nc-border-strong);
   border-radius: var(--nc-radius-xs);
-  padding: 6px 8px;
+  padding: 6px var(--nc-space-2);
   font-size: var(--nc-text-sm);
   outline: none;
 }
@@ -667,7 +671,7 @@
   background: var(--nc-log-bg);
   border: 1px solid var(--nc-border);
   border-radius: var(--nc-radius-sm);
-  padding: 8px 10px;
+  padding: var(--nc-space-2) 10px;
   font-family: var(--nc-font-mono);
   font-size: var(--nc-text-sm);
   line-height: var(--nc-leading-normal);
@@ -675,7 +679,7 @@
 
 .nc-log-row {
   display: flex;
-  gap: 8px;
+  gap: var(--nc-space-2);
   color: var(--nc-text-faint);
   margin-bottom: 2px;
 }
@@ -709,7 +713,7 @@
   background: var(--nc-surface-raised);
   color: var(--nc-text-emphasis);
   border: 1px solid var(--nc-border-strong);
-  border-radius: 4px;
+  border-radius: var(--nc-radius-2xs);
   cursor: pointer;
 }
 
@@ -748,8 +752,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: var(--nc-space-3);
+  padding: 14px var(--nc-space-4);
   border-bottom: 1px solid var(--nc-border);
 }
 
@@ -763,14 +767,14 @@
 .nc-modal__header-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--nc-space-2);
 }
 
 .nc-modal__filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 16px;
+  gap: var(--nc-space-2);
+  padding: var(--nc-space-3) var(--nc-space-4);
   border-bottom: 1px solid var(--nc-border-subtle);
 }
 
@@ -783,7 +787,7 @@
 }
 
 .nc-modal__body {
-  padding: 16px;
+  padding: var(--nc-space-4);
   overflow-y: auto;
   overscroll-behavior: contain;
   flex: 1;
@@ -796,7 +800,7 @@
   grid-template-columns: 28px 48px 1.2fr 1.2fr 84px 96px;
   gap: 10px;
   align-items: center;
-  padding: 8px 16px;
+  padding: var(--nc-space-2) var(--nc-space-4);
   font-size: var(--nc-text-sm);
 }
 
@@ -868,12 +872,12 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 12px 16px;
+  padding: var(--nc-space-3) var(--nc-space-4);
 }
 
 .nc-tag {
   display: inline-block;
-  padding: 2px 8px;
+  padding: 2px var(--nc-space-2);
   border-radius: var(--nc-radius-full);
   font-size: var(--nc-text-2xs);
   font-weight: var(--nc-weight-semibold);
@@ -889,14 +893,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 16px;
+  padding: var(--nc-space-3) var(--nc-space-4);
   border-top: 1px solid var(--nc-border);
   background: var(--nc-bg-deep);
 }
 
 .nc-modal__footer-btns {
   display: flex;
-  gap: 8px;
+  gap: var(--nc-space-2);
 }
 
 .nc-hint {
@@ -908,8 +912,8 @@
 .nc-diff-selectors {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: var(--nc-space-3);
+  margin-bottom: var(--nc-space-4);
 }
 
 .nc-field--stack .nc-select {
@@ -919,7 +923,7 @@
 .nc-diff-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
+  gap: var(--nc-space-3);
 }
 
 .nc-diff-col {
@@ -929,7 +933,7 @@
   padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--nc-space-2);
   max-height: 360px;
 }
 
@@ -955,9 +959,9 @@
 }
 
 .nc-diff-item {
-  padding: 4px 6px;
+  padding: var(--nc-space-1) 6px;
   background: var(--nc-bg-deep);
-  border-radius: 4px;
+  border-radius: var(--nc-radius-2xs);
 }
 
 .nc-diff-empty,
@@ -977,8 +981,8 @@
 .nc-col-summary {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: var(--nc-space-2);
+  padding: var(--nc-space-3) 14px;
   background: var(--nc-surface-card);
   border: 1px solid var(--nc-border);
   border-radius: var(--nc-radius-sm);
@@ -1000,13 +1004,13 @@
 
 .nc-col-summary__names {
   margin: 2px 0 0;
-  padding-inline-start: 16px;
+  padding-inline-start: var(--nc-space-4);
 }
 
 .nc-col-summary__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--nc-space-2);
 }
 
 .nc-modal--decision {
@@ -1016,7 +1020,7 @@
 .nc-review-list {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 8px 16px;
+  gap: var(--nc-space-2) var(--nc-space-4);
   margin: 0;
   font-size: var(--nc-text-base);
 }
@@ -1069,7 +1073,7 @@
 /* Narrow widths and zoom: stack and wrap so every control and full name stays reachable. */
 @media (max-width: 640px) {
   .nc-col-panel {
-    padding: 12px;
+    padding: var(--nc-space-3);
   }
 
   .nc-toast-stack {
@@ -1122,7 +1126,7 @@
   }
 
   .nc-modal-backdrop {
-    padding: 8px;
+    padding: var(--nc-space-2);
   }
 
   .nc-modal {
@@ -1189,8 +1193,8 @@
       'check name name'
       'check file file'
       'check type type';
-    row-gap: 4px;
-    padding: 8px 10px;
+    row-gap: var(--nc-space-1);
+    padding: var(--nc-space-2) 10px;
   }
 
   .nc-col-check {
@@ -1203,14 +1207,10 @@
 
   .nc-col-name {
     grid-area: name;
-    min-width: 0;
-    overflow-wrap: anywhere;
   }
 
   .nc-col-file {
     grid-area: file;
-    min-width: 0;
-    overflow-wrap: anywhere;
   }
 
   .nc-col-size {

@@ -17,7 +17,7 @@
         </div>
       </div>
       <label class="switch switch--master" title="Master Enable / Disable">
-        <input type="checkbox" id="masterToggle">
+        <input type="checkbox" id="masterToggle" aria-label="Enable or disable nextended">
         <span class="switch__track"></span>
       </label>
     </header>
@@ -36,7 +36,7 @@
             <div class="card__desc">Skip countdowns, auto-download, skip requirements, & error recovery.</div>
           </div>
           <label class="switch">
-            <input type="checkbox" data-path="modules.instantDownload">
+            <input type="checkbox" data-path="modules.instantDownload" aria-label="Enable Instant Download">
             <span class="switch__track"></span>
           </label>
         </div>
@@ -67,7 +67,7 @@
             <div class="card__desc">Restore archive tab links & unlock disabled/hidden archived mod files.</div>
           </div>
           <label class="switch">
-            <input type="checkbox" data-path="modules.archiveUnlocker">
+            <input type="checkbox" data-path="modules.archiveUnlocker" aria-label="Enable Archive Unlocker">
             <span class="switch__track"></span>
           </label>
         </div>
@@ -94,7 +94,7 @@
             <div class="card__desc">One-click batch downloads, mod selector, & revision diffing on collections.</div>
           </div>
           <label class="switch">
-            <input type="checkbox" data-path="modules.collectionDownloader">
+            <input type="checkbox" data-path="modules.collectionDownloader" aria-label="Enable Collection Downloader">
             <span class="switch__track"></span>
           </label>
         </div>
@@ -217,7 +217,7 @@
 
     <footer class="footer">
       <span id="versionFooter">v1.1.0 · Clean-Room MV3</span>
-      <span id="saveIndicator">Synced</span>
+      <span id="saveIndicator" aria-live="polite" aria-atomic="true">Synced</span>
     </footer>
   </div>
 

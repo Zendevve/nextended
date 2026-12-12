@@ -147,7 +147,7 @@
           </div>
           <div class="nc-col-header-actions">
             <button type="button" class="nc-btn nc-btn--ghost" id="ncImportDownloadedBtn" title="Select files from your local downloads folder to mark already-downloaded mods">
-              Import Downloaded
+              Import downloaded
             </button>
             <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncImportInfoBtn" title="How importing works" aria-label="How importing works">?</button>
           </div>
@@ -161,7 +161,7 @@
             </label>
             <label class="nc-segmented__opt">
               <input type="radio" name="ncColMethod" value="browser" ${cfg.downloadMethod === 'browser' ? 'checked' : ''}>
-              <span>Browser Direct</span>
+              <span>Browser direct</span>
             </label>
           </div>
 
@@ -221,11 +221,11 @@
           <div class="nc-progress-toolbar">
             <div class="nc-inline-inputs">
               <label class="nc-field" title="Estimated download speed (MB/s) used solely to pace pauses between mods — does not throttle actual speed.">
-                <span>Est. Speed (MB/s)</span>
+                <span>Est. speed (MB/s)</span>
                 <input type="number" id="ncDlSpeedInput" min="0.1" step="0.1" value="${esc(cfg.downloadSpeedMbps)}">
               </label>
               <label class="nc-field" title="Base delay in seconds between downloads. Set to 0 to disable pacing pause.">
-                <span>Extra Pause (s)</span>
+                <span>Extra pause (s)</span>
                 <input type="number" id="ncExtraPauseInput" min="0" step="1" value="${esc(cfg.extraPauseSeconds)}">
               </label>
             </div>
@@ -242,7 +242,7 @@
 
         <div class="nc-col-logs">
           <button type="button" class="nc-logs-toggle" id="ncToggleLogsBtn">
-            ${cfg.autoExpandLogs ? 'Hide Logs' : 'Show Logs'}
+            ${cfg.autoExpandLogs ? 'Hide logs' : 'Show logs'}
           </button>
           <div class="nc-logs-box ${cfg.autoExpandLogs ? '' : 'nc-hidden'}" id="ncLogsBox"></div>
         </div>
@@ -390,7 +390,7 @@
       // Log toggle (fixes original NDC undefined logContainer bug!)
       this.toggleLogsBtn.addEventListener('click', () => {
         const hidden = this.logsBoxEl.classList.toggle('nc-hidden');
-        this.toggleLogsBtn.textContent = hidden ? 'Show Logs' : 'Hide Logs';
+        this.toggleLogsBtn.textContent = hidden ? 'Show logs' : 'Hide logs';
         NC.Storage.patchConfig((c) => {
           c.collectionDownloader.autoExpandLogs = !hidden;
         });
@@ -634,7 +634,7 @@
           scopeLabel: scopeLabels[source] || 'Selected mods',
           modCount: mods.length,
           totalSizeLabel: NC.DOM.formatSizeKB(totalSizeKB),
-          destinationLabel: isNMM ? 'Mod Manager (Vortex / MO2)' : 'Browser Direct',
+          destinationLabel: isNMM ? 'Mod Manager (Vortex / MO2)' : 'Browser direct',
         });
         if (this.destroyed) return;
         if (reviewChoice !== 'start') {
@@ -689,7 +689,7 @@
       this.setQueueStatus('downloading');
       this.updateProgressUI();
       this.focusElement(this.playPauseBtn);
-      this.log(`Started batch download (${mods.length} mods · ${isNMM ? 'Mod Manager' : 'Browser Direct'}).`, 'info');
+      this.log(`Started batch download (${mods.length} mods · ${isNMM ? 'Mod Manager' : 'Browser direct'}).`, 'info');
 
       let rateState = await NC.Storage.getRateLimitState();
       const failedMods = [];
@@ -930,7 +930,7 @@
         haltedReason: haltedReason || null,
         indexOffset,
         startOverPending: !!startOverPending,
-        destinationLabel: isNMM ? 'Mod Manager (Vortex / MO2)' : 'Browser Direct',
+        destinationLabel: isNMM ? 'Mod Manager (Vortex / MO2)' : 'Browser direct',
         remainder,
         retryMods: terminalKind === 'with-failures' ? [...failedMods] : [],
         terminalKind,
@@ -1196,7 +1196,7 @@
         batch.destinationLabel ||
         (getCfg().collectionDownloader.downloadMethod === 'vortex'
           ? 'Mod Manager (Vortex / MO2)'
-          : 'Browser Direct');
+          : 'Browser direct');
       const buckets = batch.buckets || {};
       const titles = {
         clean: 'Batch finished',
@@ -1468,7 +1468,7 @@
           <div class="nc-modal__filters">
             <label class="nc-field nc-sel-search">
               <span>Search mods</span>
-              <input type="search" id="ncSelSearch" class="nc-input" placeholder="Search mod or file name...">
+              <input type="search" id="ncSelSearch" class="nc-input" placeholder="Search mod or file name…">
             </label>
             <label class="nc-field">
               <span>Sort by</span>

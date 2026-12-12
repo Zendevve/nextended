@@ -126,7 +126,7 @@
       armedBtn = null;
       armedLabel = '';
     }
-    function armable(btn, confirmLabel, action) {
+    function addTwoStepConfirm(btn, confirmLabel, action) {
       btn.addEventListener('click', async () => {
         if (armedBtn !== btn) {
           disarm();
@@ -134,7 +134,7 @@
           armedLabel = btn.textContent;
           btn.textContent = confirmLabel;
           btn.classList.add('btn--armed');
-          flashSaved(`Press again to confirm`);
+          flashSaved('Press again to confirm');
           return;
         }
         disarm();
@@ -185,7 +185,7 @@
     });
 
     // Utility buttons
-    armable(document.getElementById('clearHistoryBtn'), 'Confirm clear', async () => {
+    addTwoStepConfirm(document.getElementById('clearHistoryBtn'), 'Confirm clear', async () => {
       await NC.Storage.clearCollectionHistory();
       flashSaved('History cleared');
     });
@@ -224,7 +224,7 @@
       input.click();
     });
 
-    armable(document.getElementById('resetCfgBtn'), 'Confirm reset', async () => {
+    addTwoStepConfirm(document.getElementById('resetCfgBtn'), 'Confirm reset', async () => {
       cfg = await NC.Storage.resetConfig();
       renderConfig(cfg);
       flashSaved('Reset');
