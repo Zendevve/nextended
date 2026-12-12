@@ -243,12 +243,42 @@ body {
   border-radius: var(--nc-radius-xs);
   padding: 4px 7px;
   font-size: var(--nc-text-xs);
-  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--nc-focus);
+  outline-offset: 2px;
+}
+
+.switch:has(input:focus-visible) .switch__track {
+  outline: 2px solid var(--nc-focus);
+  outline-offset: 2px;
+}
+
+.chip:has(input:focus-visible),
+.row:has(input:focus-visible) {
+  outline: 2px solid var(--nc-focus);
+  outline-offset: 2px;
 }
 
 .row input[type="number"] {
   width: 78px;
-  text-align: right;
+  text-align: end;
+}
+
+.row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row input,
+.row select {
+  flex-shrink: 0;
+}
+
+.card__head > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .row input[type="checkbox"] {
@@ -291,7 +321,7 @@ body {
   content: '';
   position: absolute;
   top: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   width: 16px;
   height: 16px;
   border-radius: 50%;
@@ -306,6 +336,10 @@ body {
 .switch input:checked + .switch__track::after {
   transform: translateX(16px);
   background: var(--nc-bg-deep);
+}
+
+[dir="rtl"] .switch input:checked + .switch__track::after {
+  transform: translateX(-16px);
 }
 
 /* Settings Groups */
@@ -366,6 +400,12 @@ body {
 }
 
 .btn--danger:hover {
+  background: var(--nc-danger-solid-hover);
+  color: var(--nc-white);
+  border-color: var(--nc-danger-border-hover);
+}
+
+.btn--armed {
   background: var(--nc-danger-solid-hover);
   color: var(--nc-white);
   border-color: var(--nc-danger-border-hover);
