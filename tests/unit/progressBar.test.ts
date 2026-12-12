@@ -103,6 +103,16 @@ describe('ProgressBarComponent running controls', () => {
     expect(bar.isPaused()).toBe(true);
   });
 
+  it('arms nothing when the inactive skip control is clicked', () => {
+    const bar = makeBar();
+    const skip = skipBtn(bar);
+    expect(skip.disabled).toBe(true);
+
+    skip.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    expect(bar.skipPause).toBe(false);
+  });
+
   it('announces transitions through the polite and assertive live regions', () => {
     const bar = makeBar();
     const polite = bar.element.querySelector('[data-live-polite]');

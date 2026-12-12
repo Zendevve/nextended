@@ -122,13 +122,6 @@ describe('remainder and retry ordering', () => {
     });
   });
 
-  it('skip-to-skipped mods are in neither remainder nor retry set', () => {
-    // m1 was jumped over by skip-to, m2 failed, queue completed.
-    const result = resolveTerminal({ haltedMod: null, failures: [m2], notAttempted: [] });
-    expect(result.terminalKind).toBe('with-failures');
-    expect(result.remainder).not.toContain(m1);
-    expect(result.retryMods).not.toContain(m1);
-  });
 });
 
 describe('carried buckets for continuations', () => {

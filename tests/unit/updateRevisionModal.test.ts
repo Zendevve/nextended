@@ -73,10 +73,10 @@ function deferred<T>(): {
   return { promise, resolve, reject };
 }
 
-const makeModal = async (
-  _currentMods: CollectionModFile[] = []
-): Promise<{ modal: UpdateRevisionModalComponent; onDownloadDiff: ReturnType<typeof vi.fn> }> => {
-  void _currentMods;
+const makeModal = async (): Promise<{
+  modal: UpdateRevisionModalComponent;
+  onDownloadDiff: ReturnType<typeof vi.fn>;
+}> => {
   const onDownloadDiff = vi.fn();
   const modal = new UpdateRevisionModalComponent(DOMAIN, SLUG, onDownloadDiff);
   await modal.open();
@@ -155,22 +155,20 @@ describe('UpdateRevisionModalComponent', () => {
     expect(retryAfter === undefined || retryAfter.hidden).toBe(true);
   });
 
-  it('shows a named fetch error with retry and does not present current mods as fetched data', async () => {
+  it('shows a named fetch error with retry when a diff fetch fails', async () => {
     vi.spyOn(GraphQLClient, 'fetchCollectionRevisions').mockResolvedValue(REVISIONS);
     const base = makeMod(3001, 'Base.esp', 'Base Mod', '1.0');
-    const currentOnly = makeMod(3009, 'Current Only.esp', 'Current Only Mod', '1.0');
     vi.spyOn(GraphQLClient, 'fetchCollectionMods').mockImplementation((_slug: string, rev: number | null | undefined) => {
       if (rev === 2) return Promise.resolve(null);
       return Promise.resolve(dataOf(base));
     });
 
-    const { modal } = await makeModal([base, currentOnly]);
+    const { modal } = await makeModal();
     await setRevisionPair(modal, '1', '2');
 
     expect(modal.element.textContent).toMatch(/could not fetch|failed to fetch/i);
     expect(retryButton(modal)?.hidden).toBe(false);
     expect(downloadButton(modal).disabled).toBe(true);
-    expect(modal.element.textContent).not.toContain('Current Only Mod');
   });
 
   it('names the same-revision choice instead of fetching a meaningless comparison', async () => {
@@ -178,7 +176,7 @@ describe('UpdateRevisionModalComponent', () => {
     const base = makeMod(3001, 'Base.esp', 'Base Mod', '1.0');
     vi.spyOn(GraphQLClient, 'fetchCollectionMods').mockResolvedValue(dataOf(base));
 
-    const { modal } = await makeModal([base]);
+    const { modal } = await makeModal();
     await setRevisionPair(modal, '1', '1');
 
     expect(modal.element.textContent).toMatch(/same revision/i);
@@ -190,7 +188,7 @@ describe('UpdateRevisionModalComponent', () => {
     const base = makeMod(3001, 'Base.esp', 'Base Mod', '1.0');
     vi.spyOn(GraphQLClient, 'fetchCollectionMods').mockResolvedValue(dataOf(base));
 
-    const { modal } = await makeModal([base]);
+    const { modal } = await makeModal();
     await setRevisionPair(modal, '1', '2');
 
     expect(modal.element.textContent).toMatch(/no differences/i);
@@ -210,7 +208,7 @@ describe('UpdateRevisionModalComponent', () => {
       return Promise.resolve(dataOf(base));
     });
 
-    const { modal, onDownloadDiff } = await makeModal([base]);
+    const { modal, onDownloadDiff } = await makeModal();
     await setRevisionPair(modal, '1', '2');
     expect(downloadButton(modal).disabled).toBe(true);
 
@@ -243,7 +241,7 @@ describe('UpdateRevisionModalComponent', () => {
       return Promise.resolve(dataOf(base));
     });
 
-    const { modal } = await makeModal([base]);
+    const { modal } = await makeModal();
     await setRevisionPair(modal, '1', '2');
     await setRevisionPair(modal, '1', '3');
     expect(modal.element.textContent).toMatch(/no differences/i);
@@ -267,7 +265,7 @@ describe('UpdateRevisionModalComponent', () => {
       return Promise.resolve(rev === 2 ? dataOf(keptNew, added) : dataOf(keptOld, removed));
     });
 
-    const { modal, onDownloadDiff } = await makeModal([keptOld, removed]);
+    const { modal, onDownloadDiff } = await makeModal();
     await setRevisionPair(modal, '1', '2');
 
     expect(modal.element.textContent).toContain('Added (1)');
@@ -295,7 +293,7 @@ describe('UpdateRevisionModalComponent', () => {
       return Promise.resolve(rev === 2 ? dataOf(base, added) : dataOf(base));
     });
 
-    const { modal } = await makeModal([base]);
+    const { modal } = await makeModal();
     await setRevisionPair(modal, '1', '2');
     expect(downloadButton(modal).disabled).toBe(true);
 
@@ -318,7 +316,7 @@ describe('UpdateRevisionModalComponent', () => {
       return Promise.resolve(rev === 2 ? dataOf(base, payloadMod) : dataOf(base));
     });
 
-    const { modal } = await makeModal([base]);
+    const { modal } = await makeModal();
     await setRevisionPair(modal, '1', '2');
 
     expect(modal.element.textContent).toContain(payload);

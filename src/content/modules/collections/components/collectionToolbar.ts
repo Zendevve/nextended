@@ -3,7 +3,8 @@ import { StorageManager } from '../../../../common/storage';
 import { SelectModsModalComponent } from './selectModsModal';
 import { FileMatcher } from '../utils/fileMatcher';
 import { UpdateRevisionModalComponent } from './updateRevisionModal';
-import { StartBatchOptions, StartOutcome } from '../utils/batchState';
+import { StartBatchOptions, StartOutcome, ensureHistoryTiers } from '../utils/batchState';
+import { focusElement } from '../utils/focusElement';
 import { openClearHistoryDialog } from './decisionDialogs';
 import { Logger } from '../../../../common/logger';
 
@@ -216,13 +217,10 @@ export class CollectionToolbarComponent {
         const { matchedMods, unmatchedFileNames } = FileMatcher.matchFiles(uploadedFiles, this.mods.all);
 
         const history = await StorageManager.getHistory();
-        history[this.domainName] ??= {};
-        history[this.domainName][this.collectionSlug] ??= { all: [], mandatory: [], optional: [] };
+        const tiers = ensureHistoryTiers(history, this.domainName, this.collectionSlug);
 
         const matchedIds = matchedMods.map((m) => m.fileId);
-        history[this.domainName][this.collectionSlug].all = [
-          ...new Set([...history[this.domainName][this.collectionSlug].all, ...matchedIds])
-        ];
+        tiers.all = [...new Set([...tiers.all, ...matchedIds])];
 
         await StorageManager.setHistory(history);
 
@@ -284,11 +282,7 @@ export class CollectionToolbarComponent {
   }
 
   focusMainDownload(): void {
-    try {
-      this.allBtn.focus({ preventScroll: true });
-    } catch {
-      this.allBtn.focus();
-    }
+    focusElement(this.allBtn);
   }
 
   updateMods(mods: { all: CollectionModFile[]; mandatory: CollectionModFile[]; optional: CollectionModFile[] }) {

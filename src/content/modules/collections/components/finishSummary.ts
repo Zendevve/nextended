@@ -1,11 +1,7 @@
 import { BatchTerminalRecord } from '../utils/batchState';
 import { escapeHtml } from '../utils/escapeHtml';
-
-/**
- * In-panel finish summary rendered from the engine's retained terminal
- * record. It replaces the progress area when a batch ends and offers the
- * one next action that matches how the batch ended.
- */
+import { focusElement } from '../utils/focusElement';
+import { modDisplayName } from '../utils/modDisplayName';
 
 export interface FinishSummaryActions {
   onRetryFailed: () => void;
@@ -28,19 +24,6 @@ function haltCause(reason: string | null): string {
     return `Reason: ${reason}. Resume remaining to try this mod again.`;
   }
   return 'Resume remaining to try this mod again.';
-}
-
-function focusElement(el: HTMLElement | null | undefined): void {
-  if (!el) return;
-  try {
-    el.focus({ preventScroll: true });
-  } catch {
-    try {
-      el.focus();
-    } catch {
-      // Nothing useful to land on.
-    }
-  }
 }
 
 export class FinishSummaryComponent {
@@ -75,7 +58,7 @@ export class FinishSummaryComponent {
     );
     if (record.failures.length > 0) {
       const names = record.failures
-        .map((m) => `<li>${escapeHtml(m.file.mod.name || m.file.name || 'Unknown mod')}</li>`)
+        .map((m) => `<li>${escapeHtml(modDisplayName(m))}</li>`)
         .join('');
       lines.push(
         `<li>Failed: <strong>${escapeHtml(String(record.failures.length))}</strong><ul class="nextended-finish-names">${names}</ul></li>`
@@ -84,7 +67,7 @@ export class FinishSummaryComponent {
       lines.push('<li>Failed: <strong>0</strong></li>');
     }
     if (record.haltedMod) {
-      const haltedName = record.haltedMod.file.mod.name || record.haltedMod.file.name || 'Unknown mod';
+      const haltedName = modDisplayName(record.haltedMod);
       lines.push(
         `<li>Halted at <strong>${escapeHtml(haltedName)}</strong>: ${escapeHtml(haltCause(record.haltedReason))}</li>`
       );

@@ -1,4 +1,4 @@
-import { CollectionModFile } from '../../../../common/types';
+import { CollectionModFile, DownloadHistoryStore } from '../../../../common/types';
 
 export type BatchSource =
   | 'all'
@@ -127,12 +127,6 @@ export function historyIntersectionCount(mods: CollectionModFile[], historyIds: 
   return mods.filter((mod) => saved.has(mod.fileId)).length;
 }
 
-/**
- * Strict auto-clear predicate: only tier-sourced runs, and only when
- * handed-off plus history-skipped accounts for the entire full scope with
- * no failures, no halt, and no skip-to jumps. Continuations evaluate their
- * carried (adjusted) buckets against the full original scope.
- */
 export function shouldAutoClearHistory(args: {
   historyTier: HistoryTier | null;
   buckets: BatchBuckets;
@@ -146,6 +140,21 @@ export function shouldAutoClearHistory(args: {
     buckets.halted === 0 &&
     buckets.skipToSkipped === 0
   );
+}
+
+/**
+ * Ensure the per-collection tier buckets exist on the history store and
+ * return that collection's record, so every writer shares one shape.
+ */
+export function ensureHistoryTiers(
+  history: DownloadHistoryStore,
+  domainName: string,
+  collectionSlug: string
+): Record<HistoryTier, number[]> {
+  history[domainName] ??= {};
+  const domainHistory = history[domainName]!;
+  domainHistory[collectionSlug] ??= { all: [], mandatory: [], optional: [] };
+  return domainHistory[collectionSlug]!;
 }
 
 export interface BatchTerminalRecord {

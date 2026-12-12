@@ -1,3 +1,8 @@
+import { focusElement } from '../utils/focusElement';
+
+/** The two sequential waits a batch can be in; labels and skip names derive from this. */
+export type WaitKind = 'cooldown' | 'pacing pause';
+
 export enum ProgressBarStatus {
   DOWNLOADING = 0,
   PAUSED = 1,
@@ -37,17 +42,7 @@ export class ProgressBarComponent {
   }
 
   focusPauseControl(): void {
-    const el = this.pauseControl();
-    if (!el) return;
-    try {
-      el.focus({ preventScroll: true });
-    } catch {
-      try {
-        el.focus();
-      } catch {
-        // Nothing useful to land on.
-      }
-    }
+    focusElement(this.pauseControl());
   }
 
   private progressBarFill!: HTMLElement;
@@ -63,8 +58,9 @@ export class ProgressBarComponent {
   private skipRangeMsgEl!: HTMLElement;
   private politeLiveEl!: HTMLElement;
   private assertiveLiveEl!: HTMLElement;
-  private activeWaitKind: 'cooldown' | 'pacing pause' | null = null;
+  private activeWaitKind: WaitKind | null = null;
   private activeWaitRemainingSec = 0;
+  private lastSkipKind: WaitKind | null | undefined = undefined;
 
   constructor() {
     this.element = document.createElement('div');
@@ -133,8 +129,6 @@ export class ProgressBarComponent {
     });
 
     this.skipNextBtn.addEventListener('click', () => {
-      // Skipping a wait never changes pause state; a stale press outside a
-      // wait arms nothing because the control is inactive then.
       if (this.skipNextBtn.disabled) return;
       this.skipPause = true;
     });
@@ -185,12 +179,10 @@ export class ProgressBarComponent {
     }
   }
 
-  /** Announce a transition once through the polite live region. */
   announcePolite(message: string): void {
     if (this.politeLiveEl) this.politeLiveEl.textContent = message;
   }
 
-  /** Announce a critical halt through the assertive live region. */
   announceAssertive(message: string): void {
     if (this.assertiveLiveEl) this.assertiveLiveEl.textContent = message;
   }
@@ -201,7 +193,7 @@ export class ProgressBarComponent {
    * a wait the skip control is inactive and yields focus to pause/resume
    * if it held it.
    */
-  setWait(kind: 'cooldown' | 'pacing pause' | null, remainingSec = 0): void {
+  setWait(kind: WaitKind | null, remainingSec = 0): void {
     this.activeWaitKind = kind;
     this.activeWaitRemainingSec = remainingSec;
     if (!kind) {
@@ -220,8 +212,9 @@ export class ProgressBarComponent {
     this.setSkipWait(kind);
   }
 
-  private setSkipWait(kind: 'cooldown' | 'pacing pause' | null): void {
-    if (!this.skipNextBtn) return;
+  private setSkipWait(kind: WaitKind | null): void {
+    if (!this.skipNextBtn || this.lastSkipKind === kind) return;
+    this.lastSkipKind = kind;
     if (kind) {
       this.skipNextBtn.textContent = kind === 'cooldown' ? 'Skip cooldown' : 'Skip pacing pause';
       this.skipNextBtn.disabled = false;

@@ -3,6 +3,7 @@ import { Logger } from '../../../../common/logger';
 import { escapeHtml } from '../utils/escapeHtml';
 import { openDialog, DialogHandle } from './dialogHost';
 import { formatSize } from '../utils/formatSize';
+import { focusElement } from '../utils/focusElement';
 
 /** A single checked file as serialized into a selection JSON document. */
 export interface SelectionFileEntry {
@@ -50,7 +51,6 @@ export class SelectModsModalComponent {
   private selectedIds: Set<number>;
   /** Rows currently rendered, in display order. Range selection applies within this list. */
   private currentView: CollectionModFile[] = [];
-  /** File id where the last plain toggle happened; a shifted toggle extends from here. */
   private anchorFileId: number | null = null;
   private pendingClickIntent: { fileId: number; shiftKey: boolean; checkedAfter: boolean | null } | null = null;
   private pendingKeyboardIntent: { fileId: number; shiftKey: boolean; checkedBefore: boolean } | null = null;
@@ -69,27 +69,15 @@ export class SelectModsModalComponent {
     this.mods = mods;
     this.onDownloadSelected = onDownloadSelected;
     this.selectedIds = new Set(initialSelectedIds ?? []);
-    this.gameDomain = this.deriveGameDomain();
-    this.collectionSlug = this.deriveCollectionSlug();
+    const segments = window.location.pathname.split('/').filter(Boolean);
+    const isCollectionRoute = segments.length >= 3 && segments[1] === 'collections';
+    this.gameDomain =
+      this.mods[0]?.file.mod.game.domainName || (isCollectionRoute ? segments[0] : 'unknown-game');
+    this.collectionSlug = isCollectionRoute ? segments[2] : 'collection';
 
     this.element = document.createElement('div');
     this.element.className = 'nextended-modal fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4';
     this.renderInitialHTML();
-  }
-
-  /** Prefer the mod data; collection pages live at /{gameDomain}/collections/{slug}. */
-  private deriveGameDomain(): string {
-    const fromMod = this.mods[0]?.file.mod.game.domainName;
-    if (fromMod) return fromMod;
-    const segments = window.location.pathname.split('/').filter(Boolean);
-    if (segments.length >= 3 && segments[1] === 'collections') return segments[0];
-    return 'unknown-game';
-  }
-
-  private deriveCollectionSlug(): string {
-    const segments = window.location.pathname.split('/').filter(Boolean);
-    if (segments.length >= 3 && segments[1] === 'collections') return segments[2];
-    return 'collection';
   }
 
   private renderInitialHTML() {
@@ -166,20 +154,14 @@ export class SelectModsModalComponent {
     this.modsListContainer.addEventListener('focusout', (event) => this.onRowFocusOut(event));
 
     this.selectAllBtn?.addEventListener('click', () => {
-      for (const mod of this.currentView) {
-        this.selectedIds.add(mod.fileId);
-        const cb = this.checkboxFor(mod.fileId);
-        if (cb) cb.checked = true;
-      }
+      const checkboxes = this.checkboxMap();
+      for (const mod of this.currentView) this.setSelected(mod, true, checkboxes);
       this.updateSelectedCount();
     });
 
     this.deselectAllBtn?.addEventListener('click', () => {
-      for (const mod of this.currentView) {
-        this.selectedIds.delete(mod.fileId);
-        const cb = this.checkboxFor(mod.fileId);
-        if (cb) cb.checked = false;
-      }
+      const checkboxes = this.checkboxMap();
+      for (const mod of this.currentView) this.setSelected(mod, false, checkboxes);
       this.updateSelectedCount();
     });
 
@@ -223,11 +205,34 @@ export class SelectModsModalComponent {
     return this.modsListContainer.querySelector<HTMLInputElement>(`input[data-file-id="${fileId}"]`);
   }
 
+  private fileIdOf(cb: HTMLInputElement): number {
+    return Number.parseInt(cb.dataset.fileId || '0', 10);
+  }
+
+  /** One pass over the rendered checkboxes, first row wins per file id. */
+  private checkboxMap(): Map<number, HTMLInputElement> {
+    const map = new Map<number, HTMLInputElement>();
+    this.modsListContainer
+      .querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
+      .forEach((cb) => {
+        const fileId = this.fileIdOf(cb);
+        if (fileId && !map.has(fileId)) map.set(fileId, cb);
+      });
+    return map;
+  }
+
+  private setSelected(mod: CollectionModFile, selected: boolean, checkboxes: Map<number, HTMLInputElement>): void {
+    if (selected) this.selectedIds.add(mod.fileId);
+    else this.selectedIds.delete(mod.fileId);
+    const cb = checkboxes.get(mod.fileId);
+    if (cb) cb.checked = selected;
+  }
+
   private syncVisibleDomToSet(): void {
     this.modsListContainer
       .querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
       .forEach((cb) => {
-        const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+        const fileId = this.fileIdOf(cb);
         if (!fileId) return;
         if (cb.checked) this.selectedIds.add(fileId);
         else this.selectedIds.delete(fileId);
@@ -241,19 +246,13 @@ export class SelectModsModalComponent {
   }
 
   private focusCheckbox(fileId: number): void {
-    const cb = this.checkboxFor(fileId);
-    if (!cb) return;
-    try {
-      cb.focus({ preventScroll: true });
-    } catch {
-      cb.focus();
-    }
+    focusElement(this.checkboxFor(fileId));
   }
 
   private captureFocusedRow(): { fileId: number; index: number } | null {
     const active = document.activeElement;
     if (!(active instanceof HTMLInputElement) || !this.modsListContainer.contains(active)) return null;
-    const fileId = Number.parseInt(active.dataset.fileId || '0', 10);
+    const fileId = this.fileIdOf(active);
     if (!fileId) return null;
     const boxes = Array.from(
       this.modsListContainer.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
@@ -281,25 +280,29 @@ export class SelectModsModalComponent {
     const focusedRow = this.captureFocusedRow();
     this.currentView = mods;
     this.modsListContainer.innerHTML = '';
+    const fragment = document.createDocumentFragment();
     mods.forEach((mod, idx) => {
       const row = document.createElement('label');
       row.className =
         'nextended-select-row flex items-center gap-2 p-1.5 hover:bg-surface-low rounded cursor-pointer text-xs select-none border-b border-neutral-moderate/20';
+      const modName = escapeHtml(mod.file.mod.name);
+      const fileName = escapeHtml(mod.file.name);
       row.innerHTML = `
-        <input type="checkbox" data-file-id="${mod.fileId}" class="accent-primary-moderate nextended-select-checkbox">
+        <input type="checkbox" data-file-id="${mod.fileId}" class="accent-primary-moderate nextended-select-checkbox"${this.selectedIds.has(mod.fileId) ? ' checked' : ''}>
         <span class="text-neutral-moderate w-8">#${idx + 1}</span>
-        <span class="font-semibold flex-1 nextended-select-row-name" title="${escapeHtml(mod.file.mod.name)}">${escapeHtml(mod.file.mod.name)}</span>
-        <span class="text-neutral-moderate flex-1 nextended-select-row-name" title="${escapeHtml(mod.file.name)}">${escapeHtml(mod.file.name)}</span>
+        <span class="font-semibold flex-1 nextended-select-row-name" title="${modName}">${modName}</span>
+        <span class="text-neutral-moderate flex-1 nextended-select-row-name" title="${fileName}">${fileName}</span>
         <span class="w-16 text-right">${formatSize(mod.file.size)}</span>
         <span class="px-1.5 py-0.5 rounded text-[10px] ${mod.optional ? 'bg-surface-low border border-neutral-moderate' : 'bg-primary-moderate text-white'}">${mod.optional ? 'OPT' : 'REQ'}</span>
       `;
-      const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
-      if (cb) cb.checked = this.selectedIds.has(mod.fileId);
+      // Re-assign titles as properties: some DOM implementations do not
+      // entity-decode the escaped attribute values set above.
       const nameSpans = row.querySelectorAll<HTMLSpanElement>('.nextended-select-row-name');
       if (nameSpans[0]) nameSpans[0].title = mod.file.mod.name;
       if (nameSpans[1]) nameSpans[1].title = mod.file.name;
-      this.modsListContainer.appendChild(row);
+      fragment.appendChild(row);
     });
+    this.modsListContainer.appendChild(fragment);
     if (this.emptyStateEl) this.emptyStateEl.hidden = mods.length !== 0;
     this.updateBulkActionLabels();
     this.updateSelectedCount();
@@ -316,7 +319,7 @@ export class SelectModsModalComponent {
   private onRowClick(event: MouseEvent): void {
     const cb = this.resolveRowCheckbox(event.target);
     if (!cb) return;
-    const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+    const fileId = this.fileIdOf(cb);
     if (!fileId) return;
     if (!(event.target instanceof HTMLInputElement)) {
       // A click on the row label is forwarded to its checkbox next; remember the
@@ -337,7 +340,7 @@ export class SelectModsModalComponent {
   private onRowChange(event: Event): void {
     const cb = this.resolveRowCheckbox(event.target);
     if (!cb || !(event.target instanceof HTMLInputElement)) return;
-    const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+    const fileId = this.fileIdOf(cb);
     if (!fileId) return;
 
     const applied = this.keyboardAppliedToggle;
@@ -349,8 +352,6 @@ export class SelectModsModalComponent {
       this.applyToggle(fileId, applied.checked, applied.shiftKey);
       return;
     }
-
-    this.syncVisibleDomToSet();
 
     let shiftKey = (event as MouseEvent).shiftKey || false;
     if (this.pendingClickIntent?.fileId === fileId) {
@@ -371,7 +372,7 @@ export class SelectModsModalComponent {
     if (event.key !== ' ' && event.key !== 'Spacebar') return;
     const cb = this.resolveRowCheckbox(event.target);
     if (!cb || !(event.target instanceof HTMLInputElement) || event.repeat) return;
-    const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+    const fileId = this.fileIdOf(cb);
     if (!fileId) return;
     this.pendingKeyboardIntent = { fileId, shiftKey: event.shiftKey, checkedBefore: cb.checked };
   }
@@ -380,7 +381,7 @@ export class SelectModsModalComponent {
     if (event.key !== ' ' && event.key !== 'Spacebar') return;
     const cb = this.resolveRowCheckbox(event.target);
     if (!cb || !(event.target instanceof HTMLInputElement)) return;
-    const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+    const fileId = this.fileIdOf(cb);
     if (!fileId) return;
     const intent = this.pendingKeyboardIntent;
     if (!intent || intent.fileId !== fileId) return;
@@ -402,11 +403,10 @@ export class SelectModsModalComponent {
   private onRowFocusOut(event: FocusEvent): void {
     const cb = this.resolveRowCheckbox(event.target);
     if (!cb) return;
-    const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+    const fileId = this.fileIdOf(cb);
     if (this.pendingKeyboardIntent?.fileId === fileId) this.pendingKeyboardIntent = null;
   }
 
-  /** Apply one checkbox toggle to the set. A shifted toggle extends from the anchor across the current view. */
   private applyToggle(fileId: number, checked: boolean, shiftKey: boolean): void {
     const endpointIndex = this.currentView.findIndex((m) => m.fileId === fileId);
     const anchorIndex =
@@ -415,11 +415,9 @@ export class SelectModsModalComponent {
     if (shiftKey && endpointIndex >= 0 && anchorIndex >= 0) {
       const from = Math.min(anchorIndex, endpointIndex);
       const to = Math.max(anchorIndex, endpointIndex);
-      for (const mod of this.currentView.slice(from, to + 1)) {
-        if (checked) this.selectedIds.add(mod.fileId);
-        else this.selectedIds.delete(mod.fileId);
-        const cb = this.checkboxFor(mod.fileId);
-        if (cb) cb.checked = checked;
+      const checkboxes = this.checkboxMap();
+      for (let idx = from; idx <= to; idx++) {
+        this.setSelected(this.currentView[idx], checked, checkboxes);
       }
       this.updateSelectedCount();
       if (this.anchorFileId !== null) this.focusCheckbox(this.anchorFileId);
@@ -455,7 +453,7 @@ export class SelectModsModalComponent {
   }
 
   private exportSelection(): void {
-    const document_: SelectionDocument = {
+    const payload: SelectionDocument = {
       version: SELECTION_VERSION,
       gameDomain: this.gameDomain,
       collectionSlug: this.collectionSlug,
@@ -470,7 +468,7 @@ export class SelectModsModalComponent {
       }))
     };
 
-    const blob = new Blob([JSON.stringify(document_, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -479,9 +477,9 @@ export class SelectModsModalComponent {
     URL.revokeObjectURL(url);
 
     const fileName = anchor.download;
-    this.showStatus(`Exported ${document_.files.length} selected ${document_.files.length === 1 ? 'file' : 'files'} to ${fileName}.`, 'info');
+    this.showStatus(`Exported ${payload.files.length} selected ${payload.files.length === 1 ? 'file' : 'files'} to ${fileName}.`, 'info');
     Logger.info(
-      `Selection export: ${document_.files.length} ${document_.files.length === 1 ? 'file' : 'files'} (${this.gameDomain}/${this.collectionSlug})`
+      `Selection export: ${payload.files.length} ${payload.files.length === 1 ? 'file' : 'files'} (${this.gameDomain}/${this.collectionSlug})`
     );
   }
 
@@ -547,10 +545,8 @@ export class SelectModsModalComponent {
 
   open(trigger?: HTMLElement | null): Promise<unknown> {
     if (this.dialog && !this.dialog.closed) return this.dialog.promise;
-    const dialogEl = this.element.firstElementChild as HTMLElement | null;
     const handle = openDialog<unknown>({
       backdrop: this.element,
-      dialog: dialogEl,
       inertTarget: document.querySelector('#nextended-collection-container') as HTMLElement | null,
       trigger: trigger ?? null,
       fallbackTrigger: trigger ?? null,

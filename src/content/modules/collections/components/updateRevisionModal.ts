@@ -4,6 +4,7 @@ import { GraphQLClient } from '../../graphQLClient';
 import { escapeHtml } from '../utils/escapeHtml';
 import { RevisionDiffer } from '../utils/revisionDiffer';
 import { openDialog, DialogHandle } from './dialogHost';
+import { focusElement } from '../utils/focusElement';
 
 export class UpdateRevisionModalComponent {
   element: HTMLElement;
@@ -111,12 +112,7 @@ export class UpdateRevisionModalComponent {
     if (this.retryBtn) this.retryBtn.hidden = true;
     if (this.retryRow) this.retryRow.hidden = true;
     if (wasRetryFocused) {
-      const focusTarget = action === 'diff' ? this.targetSelect : this.currentSelect;
-      try {
-        focusTarget?.focus({ preventScroll: true });
-      } catch {
-        focusTarget?.focus();
-      }
+      focusElement(action === 'diff' ? this.targetSelect : this.currentSelect);
     }
   }
 
@@ -161,29 +157,26 @@ export class UpdateRevisionModalComponent {
     const token = ++this.diffRequestToken;
     const currNum = Number.parseInt(this.currentSelect.value, 10);
     const targetNum = Number.parseInt(this.targetSelect.value, 10);
-
-    if (!currNum || !targetNum) {
+    const resetDiff = (html: string) => {
       this.modsToDownload = [];
       this.downloadBtn.disabled = true;
       this.clearFetchError();
-      this.diffContainer.innerHTML =
-        '<div class="text-neutral-moderate text-center py-4">Select revisions above to compare changes.</div>';
+      this.diffContainer.innerHTML = html;
+    };
+
+    if (!currNum || !targetNum) {
+      resetDiff('<div class="text-neutral-moderate text-center py-4">Select revisions above to compare changes.</div>');
       return;
     }
 
     if (currNum === targetNum) {
-      this.modsToDownload = [];
-      this.downloadBtn.disabled = true;
-      this.clearFetchError();
-      this.diffContainer.innerHTML =
-        '<div class="nextended-diff-outcome">Same revision selected: choose a different target revision to compare.</div>';
+      resetDiff(
+        '<div class="nextended-diff-outcome">Same revision selected: choose a different target revision to compare.</div>'
+      );
       return;
     }
 
-    this.modsToDownload = [];
-    this.downloadBtn.disabled = true;
-    this.clearFetchError();
-    this.diffContainer.innerHTML = '<div class="text-center py-4">Fetching revisions and comparing...</div>';
+    resetDiff('<div class="text-center py-4">Fetching revisions and comparing...</div>');
 
     let currData: Awaited<ReturnType<typeof GraphQLClient.fetchCollectionMods>>;
     let targetData: Awaited<ReturnType<typeof GraphQLClient.fetchCollectionMods>>;
@@ -260,10 +253,8 @@ export class UpdateRevisionModalComponent {
 
   async open(trigger?: HTMLElement | null) {
     if (this.dialog && !this.dialog.closed) return;
-    const dialogEl = this.element.firstElementChild as HTMLElement | null;
     this.dialog = openDialog<unknown>({
       backdrop: this.element,
-      dialog: dialogEl,
       inertTarget: document.querySelector('#nextended-collection-container') as HTMLElement | null,
       trigger: trigger ?? null,
       fallbackTrigger: trigger ?? null,

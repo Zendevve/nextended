@@ -3,13 +3,14 @@ import { StorageManager } from '../../../common/storage';
 import { SingleDownloader } from '../singleDownloader';
 import { RateLimiter } from '../rateLimiter';
 import { GraphQLClient } from '../graphQLClient';
-import { ProgressBarComponent, ProgressBarStatus } from './components/progressBar';
+import { ProgressBarComponent, ProgressBarStatus, WaitKind } from './components/progressBar';
 import { LogConsoleComponent, LogType } from './components/logConsole';
 import { CollectionToolbarComponent } from './components/collectionToolbar';
 import { closeAllDialogs } from './components/dialogHost';
 import {
   BatchBuckets,
   BatchSource,
+  BatchTerminalKind,
   BatchTerminalRecord,
   HistoryTier,
   StartBatchOptions,
@@ -17,6 +18,7 @@ import {
   adjustCarriedBuckets,
   bucketTotal,
   emptyBuckets,
+  ensureHistoryTiers,
   historyIntersectionCount,
   isCriticalResolutionError,
   resolveTerminal,
@@ -26,23 +28,44 @@ import { openFailureDialog, openResumeDialog, openReviewDialog } from './compone
 import { FinishSummaryComponent } from './components/finishSummary';
 import { formatSize } from './utils/formatSize';
 import { escapeHtml } from './utils/escapeHtml';
+import { modDisplayName } from './utils/modDisplayName';
 
-export type {
-  BatchSource,
-  HistoryTier,
-  BatchBuckets,
-  BatchTerminalKind,
-  BatchTerminalRecord,
-  StartBatchOptions,
-  StartOutcome
-} from './utils/batchState';
-
-const SCOPE_LABELS: Record<string, string> = {
+const SCOPE_LABELS: Partial<Record<BatchSource, string>> = {
   all: 'All mods in this collection',
   mandatory: 'Mandatory mods only',
   optional: 'Optional mods only',
   select: 'Selected mods',
   revision: 'Updated and added mods from the revision update'
+};
+
+const TERMINAL_PRESENTATION: Record<
+  BatchTerminalKind,
+  { status: ProgressBarStatus; message: string; assertive: boolean; logMessage: string }
+> = {
+  clean: {
+    status: ProgressBarStatus.FINISHED,
+    message: 'Batch finished.',
+    assertive: false,
+    logMessage: 'Batch download finished.'
+  },
+  'with-failures': {
+    status: ProgressBarStatus.FINISHED,
+    message: 'Batch finished with failures.',
+    assertive: false,
+    logMessage: 'Batch download finished.'
+  },
+  stopped: {
+    status: ProgressBarStatus.STOPPED,
+    message: 'Batch stopped.',
+    assertive: false,
+    logMessage: 'Batch stopped.'
+  },
+  halted: {
+    status: ProgressBarStatus.HALTED,
+    message: 'Batch halted.',
+    assertive: true,
+    logMessage: 'Batch halted.'
+  }
 };
 
 export class CollectionEngine {
@@ -162,7 +185,7 @@ export class CollectionEngine {
    */
   private async waitWithControls(
     totalSeconds: number,
-    kind: 'cooldown' | 'pacing pause'
+    kind: WaitKind
   ): Promise<void> {
     if (totalSeconds <= 0) return;
     this.progressBar.skipPause = false;
@@ -182,7 +205,11 @@ export class CollectionEngine {
         if (kind === 'pacing pause' && this.progressBar.skipTo) break;
         if (this.progressBar.isPaused()) {
           lastTick = Date.now();
-          this.progressBar.setWait(kind, Math.ceil(remainingMs / 1000));
+          const wholeSeconds = Math.ceil(remainingMs / 1000);
+          if (wholeSeconds !== lastWholeSecond) {
+            lastWholeSecond = wholeSeconds;
+            this.progressBar.setWait(kind, wholeSeconds);
+          }
           await this.delay(200);
           continue;
         }
@@ -285,6 +312,7 @@ export class CollectionEngine {
 
     const alreadyDownloaded: number[] =
       historyTier !== null ? history[this.domainName]?.[this.collectionSlug]?.[historyTier] || [] : [];
+    const alreadyDownloadedSet = new Set(alreadyDownloaded);
 
     if (!isContinuation) {
       const reviewChoice = await openReviewDialog(
@@ -342,6 +370,7 @@ export class CollectionEngine {
 
     const failedMods: CollectionModFile[] = [];
     let collectOnly = false;
+    let tierMirror: Set<number> | null = null;
     let haltedMod: CollectionModFile | null = null;
     let haltedReason: string | null = null;
     let notAttempted: CollectionModFile[] = [];
@@ -365,7 +394,7 @@ export class CollectionEngine {
         break;
       }
 
-      if (historySkipEnabled && historyTier !== null && alreadyDownloaded.includes(mod.fileId)) {
+      if (historySkipEnabled && historyTier !== null && alreadyDownloadedSet.has(mod.fileId)) {
         this.console.log(`[${indexStr}] Already downloaded: ${mod.file.name}`, LogType.INFO);
         buckets.historySkipped++;
         renderProgress();
@@ -406,7 +435,6 @@ export class CollectionEngine {
         href: mod.file.url
       });
 
-      // Stopped or torn down while resolving: never dispatch this mod.
       if (this.disposed || this.progressBar.isStopped()) {
         notAttempted = mods.slice(i);
         break;
@@ -457,18 +485,21 @@ export class CollectionEngine {
         buckets.handedOff++;
         renderProgress();
 
-        // Update history (tier-sourced runs only). A pending start-over
-        // clears the tier bucket immediately before its first append.
         if (historyTier !== null) {
-          history[this.domainName] ??= {};
-          history[this.domainName][this.collectionSlug] ??= { all: [], mandatory: [], optional: [] };
+          const tiers = ensureHistoryTiers(history, this.domainName, this.collectionSlug);
           if (startOverPending) {
-            history[this.domainName][this.collectionSlug][historyTier] = [];
+            tiers[historyTier] = [];
+            tierMirror = null;
             startOverPending = false;
           }
-          history[this.domainName][this.collectionSlug][historyTier] = [
-            ...new Set([...history[this.domainName][this.collectionSlug][historyTier], mod.fileId])
-          ];
+          if (tierMirror === null) {
+            tierMirror = new Set(tiers[historyTier]);
+            tiers[historyTier] = [...tierMirror];
+          }
+          if (!tierMirror.has(mod.fileId)) {
+            tierMirror.add(mod.fileId);
+            tiers[historyTier].push(mod.fileId);
+          }
           await StorageManager.setHistory(history);
         } else if (startOverPending) {
           startOverPending = false;
@@ -499,9 +530,7 @@ export class CollectionEngine {
       fullScopeCount > 0 &&
       shouldAutoClearHistory({ historyTier, buckets, fullScopeCount })
     ) {
-      history[this.domainName] ??= {};
-      history[this.domainName][this.collectionSlug] ??= { all: [], mandatory: [], optional: [] };
-      history[this.domainName][this.collectionSlug][historyTier as HistoryTier] = [];
+      ensureHistoryTiers(history, this.domainName, this.collectionSlug)[historyTier as HistoryTier] = [];
       await StorageManager.setHistory(history);
     }
 
@@ -524,36 +553,20 @@ export class CollectionEngine {
 
     if (this.disposed) return { kind: 'disposed' };
 
-    this.progressBar.setStatus(
-      terminalKind === 'halted'
-        ? ProgressBarStatus.HALTED
-        : terminalKind === 'stopped'
-          ? ProgressBarStatus.STOPPED
-          : ProgressBarStatus.FINISHED
-    );
-    if (terminalKind === 'halted') {
-      this.progressBar.announceAssertive('Batch halted.');
-    } else if (terminalKind === 'stopped') {
-      this.progressBar.announcePolite('Batch stopped.');
-    } else if (terminalKind === 'with-failures') {
-      this.progressBar.announcePolite('Batch finished with failures.');
+    const presentation = TERMINAL_PRESENTATION[terminalKind];
+    this.progressBar.setStatus(presentation.status);
+    if (presentation.assertive) {
+      this.progressBar.announceAssertive(presentation.message);
     } else {
-      this.progressBar.announcePolite('Batch finished.');
+      this.progressBar.announcePolite(presentation.message);
     }
     if (failedMods.length > 0) {
       this.console.log(`Completed with ${failedMods.length} failed mod(s):`, LogType.ERROR);
       failedMods.forEach((m) => {
-        this.console.log(`• ${m.file.mod.name || m.file.name || 'Unknown mod'}`, LogType.ERROR);
+        this.console.log(`• ${modDisplayName(m)}`, LogType.ERROR);
       });
     }
-    this.console.log(
-      terminalKind === 'halted'
-        ? 'Batch halted.'
-        : terminalKind === 'stopped'
-          ? 'Batch stopped.'
-          : 'Batch download finished.',
-      LogType.INFO
-    );
+    this.console.log(presentation.logMessage, LogType.INFO);
 
     this.progressBar.element.style.display = 'none';
     this.toolbar.element.style.display = '';

@@ -1,5 +1,6 @@
 import { CollectionModFile } from '../../../../common/types';
 import { escapeHtml } from '../utils/escapeHtml';
+import { modDisplayName } from '../utils/modDisplayName';
 import { openDialog } from './dialogHost';
 
 /**
@@ -10,7 +11,6 @@ import { openDialog } from './dialogHost';
  */
 
 export interface DecisionDialogContext {
-  /** Element made inert while the dialog is open (the collection container). */
   inertTarget: HTMLElement | null;
   trigger?: HTMLElement | null;
   fallbackTrigger?: HTMLElement | null;
@@ -27,7 +27,12 @@ interface DialogMarkup {
   footerHtml: string;
 }
 
-function buildDialog<T>(context: DecisionDialogContext, markup: DialogMarkup, abortValue: T, initialFocus: string) {
+function buildDialog<T>(
+  context: DecisionDialogContext,
+  markup: DialogMarkup,
+  abortValue: T,
+  initialFocus: string
+): Promise<T> {
   const backdrop = document.createElement('div');
   backdrop.className = 'nextended-modal';
   backdrop.innerHTML = `
@@ -40,10 +45,8 @@ function buildDialog<T>(context: DecisionDialogContext, markup: DialogMarkup, ab
       <div class="nextended-dialog-footer">${markup.footerHtml}</div>
     </div>
   `;
-  const panel = backdrop.firstElementChild as HTMLElement;
   const handle = openDialog<T>({
     backdrop,
-    dialog: panel,
     inertTarget: context.inertTarget,
     trigger: context.trigger ?? null,
     fallbackTrigger: context.fallbackTrigger ?? null,
@@ -51,7 +54,10 @@ function buildDialog<T>(context: DecisionDialogContext, markup: DialogMarkup, ab
     abortValue
   });
   backdrop.querySelector('[data-dialog-close]')?.addEventListener('click', () => handle.close());
-  return { handle, panel };
+  backdrop.querySelectorAll<HTMLButtonElement>('[data-choice]').forEach((btn) => {
+    btn.addEventListener('click', () => handle.close(btn.dataset.choice as T));
+  });
+  return handle.promise;
 }
 
 export interface ReviewDialogArgs {
@@ -62,7 +68,7 @@ export interface ReviewDialogArgs {
 }
 
 export function openReviewDialog(args: ReviewDialogArgs, context: DecisionDialogContext): Promise<ReviewChoice> {
-  const { handle, panel } = buildDialog<ReviewChoice>(
+  return buildDialog<ReviewChoice>(
     context,
     {
       title: 'Review download',
@@ -81,10 +87,6 @@ export function openReviewDialog(args: ReviewDialogArgs, context: DecisionDialog
     'abort',
     '#nd-review-start'
   );
-  panel.querySelectorAll<HTMLButtonElement>('[data-choice]').forEach((btn) => {
-    btn.addEventListener('click', () => handle.close(btn.dataset.choice as ReviewChoice));
-  });
-  return handle.promise;
 }
 
 export function openResumeDialog(
@@ -92,7 +94,7 @@ export function openResumeDialog(
   totalCount: number,
   context: DecisionDialogContext
 ): Promise<ResumeChoice> {
-  const { handle, panel } = buildDialog<ResumeChoice>(
+  return buildDialog<ResumeChoice>(
     context,
     {
       title: 'Resume this tier?',
@@ -110,16 +112,12 @@ export function openResumeDialog(
     'abort',
     '#nd-resume-skip'
   );
-  panel.querySelectorAll<HTMLButtonElement>('[data-choice]').forEach((btn) => {
-    btn.addEventListener('click', () => handle.close(btn.dataset.choice as ResumeChoice));
-  });
-  return handle.promise;
 }
 
 export function openFailureDialog(mod: CollectionModFile, context: DecisionDialogContext): Promise<FailureChoice> {
-  const modName = mod.file.mod.name || mod.file.name || 'Unknown mod';
+  const modName = modDisplayName(mod);
   const fileName = mod.file.name || modName;
-  const { handle, panel } = buildDialog<FailureChoice>(
+  return buildDialog<FailureChoice>(
     context,
     {
       title: 'A mod failed to download',
@@ -135,14 +133,10 @@ export function openFailureDialog(mod: CollectionModFile, context: DecisionDialo
     'abort',
     '#nd-failure-continue'
   );
-  panel.querySelectorAll<HTMLButtonElement>('[data-choice]').forEach((btn) => {
-    btn.addEventListener('click', () => handle.close(btn.dataset.choice as FailureChoice));
-  });
-  return handle.promise;
 }
 
 export function openClearHistoryDialog(context: DecisionDialogContext): Promise<ClearHistoryChoice> {
-  const { handle, panel } = buildDialog<ClearHistoryChoice>(
+  return buildDialog<ClearHistoryChoice>(
     context,
     {
       title: 'Clear saved progress?',
@@ -156,8 +150,4 @@ export function openClearHistoryDialog(context: DecisionDialogContext): Promise<
     'keep',
     '#nd-clear-keep'
   );
-  panel.querySelectorAll<HTMLButtonElement>('[data-choice]').forEach((btn) => {
-    btn.addEventListener('click', () => handle.close(btn.dataset.choice as ClearHistoryChoice));
-  });
-  return handle.promise;
 }

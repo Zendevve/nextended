@@ -8,6 +8,8 @@
  * value; explicit choices resolve their own value.
  */
 
+import { focusElement } from '../utils/focusElement';
+
 export interface DialogCloseOptions {
   /** Skip returning focus to the trigger (used on engine teardown). */
   suppressFocusRestore?: boolean;
@@ -43,19 +45,6 @@ const FOCUSABLE_SELECTOR =
 
 let titleSeq = 0;
 const activeHandles = new Set<DialogHandle<unknown>>();
-
-function focusElement(el: HTMLElement | null | undefined): void {
-  if (!el) return;
-  try {
-    el.focus({ preventScroll: true });
-  } catch {
-    try {
-      el.focus();
-    } catch {
-      // Detached or inert target; nowhere useful to land.
-    }
-  }
-}
 
 /**
  * Visibility without layout: walk ancestors looking for a computed
@@ -153,24 +142,23 @@ export function openDialog<T = unknown>(options: OpenDialogOptions<T>): DialogHa
         try {
           inertTarget.inert = false;
         } catch {
-          // See above.
+          // Attribute removal above already carries the semantics.
         }
       }
+      const restoreTarget = closeOptions?.suppressFocusRestore
+        ? null
+        : usableTrigger(capturedTrigger, backdrop)
+          ? capturedTrigger
+          : usableTrigger(options.fallbackTrigger, backdrop)
+            ? options.fallbackTrigger
+            : null;
       backdrop.remove();
       activeHandles.delete(handle as DialogHandle<unknown>);
       try {
         options.onClose?.();
       } finally {
         resolveResult(value === undefined ? (abortValue as T) : value);
-        if (!closeOptions?.suppressFocusRestore) {
-          const restoreTarget = usableTrigger(capturedTrigger, backdrop)
-            ? capturedTrigger
-            : usableTrigger(options.fallbackTrigger, backdrop)
-              ? options.fallbackTrigger
-              : null;
-          // The backdrop is detached by now; only a trigger outside it counts.
-          if (restoreTarget && restoreTarget.isConnected) focusElement(restoreTarget);
-        }
+        if (restoreTarget && restoreTarget.isConnected) focusElement(restoreTarget);
       }
     }
   };
@@ -182,15 +170,28 @@ export function openDialog<T = unknown>(options: OpenDialogOptions<T>): DialogHa
       return;
     }
     if (e.key !== 'Tab') return;
-    const nodes = focusablesWithin(backdrop);
-    if (nodes.length === 0) {
+    const all = backdrop.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+    let first: HTMLElement | null = null;
+    for (const el of all) {
+      if (isFocusable(el)) {
+        first = el;
+        break;
+      }
+    }
+    if (!first) {
       e.preventDefault();
       focusElement(dialogEl);
       return;
     }
+    let last = first;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const el = all[i];
+      if (isFocusable(el)) {
+        last = el;
+        break;
+      }
+    }
     const active = document.activeElement;
-    const first = nodes[0];
-    const last = nodes[nodes.length - 1];
     if (!active || !backdrop.contains(active)) {
       e.preventDefault();
       focusElement(e.shiftKey ? last : first);
