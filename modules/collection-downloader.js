@@ -83,6 +83,7 @@
       this.skipPause = false;
       this.skipTo = false;
       this.skipToIndex = 0;
+      this.lastBatch = null;
 
       this._batchActive = false;
 
@@ -528,20 +529,21 @@
 
       // History check & optional resume
       let history = null;
+      let startOverPending = false;
       if (tier !== null) {
         history = await NC.Storage.getCollectionHistory();
         history[this.gameDomain] ??= {};
         history[this.gameDomain][this.collectionSlug] ??= {};
         history[this.gameDomain][this.collectionSlug][tier] ??= [];
 
-        const prevCount = history[this.gameDomain][this.collectionSlug][tier].length;
-        if (prevCount > 0) {
+        const savedTierIds = new Set(history[this.gameDomain][this.collectionSlug][tier]);
+        const resumeCount = mods.filter((m) => savedTierIds.has(m.fileId)).length;
+        if (resumeCount > 0) {
           const skipExisting = window.confirm(
-            `NexusCore: You already downloaded ${prevCount} of ${mods.length} mods in this tier.\n\nOK = Skip already downloaded mods\nCancel = Reset history and re-download all`
+            `NexusCore: You already downloaded ${resumeCount} of ${mods.length} mods in this tier.\n\nOK = Skip already downloaded mods\nCancel = Reset history and re-download all`
           );
           if (!skipExisting) {
-            history[this.gameDomain][this.collectionSlug][tier] = [];
-            await NC.Storage.saveCollectionHistory(history);
+            startOverPending = true;
           }
         }
       }
@@ -560,12 +562,23 @@
 
       let rateState = await NC.Storage.getRateLimitState();
       const failedMods = [];
+      const buckets = {
+        handedOff: 0,
+        historySkipped: 0,
+        skipToSkipped: 0,
+        failed: 0,
+        halted: 0,
+      };
+      let haltedMod = null;
+      let haltedReason = null;
+      let notAttemptedMods = [];
       let forceStop = false;
       const esc = NC.DOM.escapeHtml;
 
       for (let index = 0; index < mods.length; index++) {
         if (this.destroyed || this.status === 'stopped') {
           this.log('Download queue stopped.', 'info');
+          notAttemptedMods = mods.slice(index);
           break;
         }
 
@@ -573,7 +586,10 @@
         while (this.status === 'paused' && !this.destroyed) {
           await new Promise((r) => setTimeout(r, 250));
         }
-        if (this.destroyed || this.status === 'stopped') break;
+        if (this.destroyed || this.status === 'stopped') {
+          notAttemptedMods = mods.slice(index);
+          break;
+        }
 
         const mod = mods[index];
         const label = `${String(index + 1).padStart(String(mods.length).length, '0')}/${mods.length}`;
@@ -585,8 +601,13 @@
         }
 
         // Already in history
-        if (tier !== null && history[this.gameDomain][this.collectionSlug][tier].includes(mod.fileId)) {
+        if (
+          tier !== null &&
+          !startOverPending &&
+          history[this.gameDomain][this.collectionSlug][tier].includes(mod.fileId)
+        ) {
           this.log(`[${label}] Skipped (already downloaded): <a href="${esc(mod.file.url)}" target="_blank">${esc(mod.file.name)}</a>`);
+          buckets.historySkipped++;
           this.completedCount++;
           this.updateProgressUI();
           continue;
@@ -596,6 +617,7 @@
         if (this.skipTo) {
           if (this.skipToIndex - 1 > index) {
             this.log(`[${label}] Skipping: <a href="${esc(mod.file.url)}" target="_blank">${esc(mod.file.name)}</a>`);
+            buckets.skipToSkipped++;
             this.completedCount++;
             this.updateProgressUI();
             if (this.skipToIndex - 1 === index + 1) this.skipTo = false;
@@ -642,6 +664,7 @@
             forceStop = true;
           } else {
             failedMods.push(mod);
+            buckets.failed++;
           }
         } else {
           const sizeLabel = NC.DOM.formatSizeKB(mod.file.size);
@@ -664,10 +687,15 @@
             }
           }
 
+          buckets.handedOff++;
           this.completedCount++;
           this.updateProgressUI();
 
           if (history && tier !== null) {
+            if (startOverPending) {
+              history[this.gameDomain][this.collectionSlug][tier] = [];
+              startOverPending = false;
+            }
             history[this.gameDomain][this.collectionSlug][tier] = [
               ...new Set([...history[this.gameDomain][this.collectionSlug][tier], mod.fileId]),
             ];
@@ -680,6 +708,10 @@
         }
 
         if (forceStop) {
+          buckets.halted++;
+          haltedMod = mod;
+          haltedReason = reason;
+          notAttemptedMods = mods.slice(index + 1);
           NC.Logger.playErrorTone();
           this.log('Queue halted due to a critical server/auth error.', 'error');
           break;
@@ -718,7 +750,51 @@
         }
       }
 
-      if (history && tier !== null && this.completedCount === this.totalCount && failedMods.length === 0) {
+      const terminalKind = haltedMod
+        ? 'halted'
+        : notAttemptedMods.length
+          ? 'stopped'
+          : failedMods.length
+            ? 'with-failures'
+            : 'clean';
+
+      let remainder = [];
+      if (terminalKind === 'halted') {
+        remainder = [haltedMod, ...failedMods, ...notAttemptedMods];
+      } else if (terminalKind === 'stopped') {
+        remainder = [...failedMods, ...notAttemptedMods];
+      }
+
+      const terminalNextActions = {
+        clean: { nextAction: 'Download', focusTarget: 'download-button' },
+        'with-failures': { nextAction: 'Retry failed', focusTarget: 'retry-failed' },
+        stopped: { nextAction: 'Resume remaining', focusTarget: 'resume-remaining' },
+        halted: { nextAction: 'Resume remaining', focusTarget: 'resume-remaining' },
+      };
+
+      this.lastBatch = {
+        mods: [...mods],
+        tier,
+        buckets: { ...buckets },
+        failures: [...failedMods],
+        haltedMod: haltedMod || null,
+        haltedReason: haltedReason || null,
+        indexOffset: 0,
+        remainder,
+        retryMods: terminalKind === 'with-failures' ? [...failedMods] : [],
+        terminalKind,
+        nextAction: terminalNextActions[terminalKind].nextAction,
+        focusTarget: terminalNextActions[terminalKind].focusTarget,
+      };
+
+      if (
+        history &&
+        tier !== null &&
+        buckets.handedOff + buckets.historySkipped === this.totalCount &&
+        buckets.failed === 0 &&
+        buckets.halted === 0 &&
+        buckets.skipToSkipped === 0
+      ) {
         history[this.gameDomain][this.collectionSlug][tier] = [];
         await NC.Storage.saveCollectionHistory(history);
       }
