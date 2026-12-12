@@ -437,10 +437,14 @@
         this.playPauseBtn.setAttribute('aria-pressed', String(isPaused));
       }
       if (this.skipWaitBtn) {
+        const hadSkipWaitFocus = document.activeElement === this.skipWaitBtn;
         const skipLabel = this.activeWait ? `Skip ${this.activeWait.label}` : 'Skip wait';
         this.skipWaitBtn.disabled = !this.activeWait;
         this.skipWaitBtn.textContent = skipLabel;
         this.skipWaitBtn.setAttribute('aria-label', skipLabel);
+        if (hadSkipWaitFocus && this.skipWaitBtn.disabled) {
+          this.focusElement(this.playPauseBtn);
+        }
       }
       if (this.panelStatusEl) {
         if ((isPaused || nextStatus === 'stopped') && !this.activeWait) {
@@ -610,6 +614,12 @@
       const bypassDecisions = source === 'resume-remaining' || source === 'retry-failed';
       const fullScopeMods =
         Array.isArray(options.fullScopeMods) && options.fullScopeMods.length ? options.fullScopeMods : mods;
+      // Explicit offset wins; otherwise carried buckets account for preceding mods.
+      const carriedAccountedCount = ['handedOff', 'historySkipped', 'skipToSkipped', 'failed', 'halted'].reduce(
+        (acc, key) => acc + (Number(options.carriedBuckets?.[key]) || 0),
+        0
+      );
+      const indexOffset = Math.max(0, Number(options.indexOffset) || carriedAccountedCount);
 
       if (!bypassDecisions) {
         const scopeLabels = {
@@ -643,7 +653,7 @@
       // History check & optional resume
       let history = null;
       let tierHistorySet = null;
-      let startOverPending = false;
+      let startOverPending = !!options.startOverPending;
       if (tier !== null) {
         history = await NC.Storage.getCollectionHistory();
         history[this.gameDomain] ??= {};
@@ -651,21 +661,24 @@
         history[this.gameDomain][this.collectionSlug][tier] ??= [];
 
         tierHistorySet = new Set(history[this.gameDomain][this.collectionSlug][tier]);
+        if (this.destroyed || this.status === 'stopped') return;
         const resumeCount = mods.filter((m) => tierHistorySet.has(m.fileId)).length;
         if (resumeCount > 0 && !bypassDecisions) {
           const resumeChoice = await this.openResumeDialog(resumeCount, mods.length);
           if (this.destroyed) return;
           if (resumeChoice === 'start-over') {
             startOverPending = true;
-          } else if (resumeChoice !== 'skip') {
+          } else if (resumeChoice === 'skip') {
+            startOverPending = false;
+          } else {
             this.focusElement(this.root?.querySelector('#ncDownloadAllBtn'));
             return;
           }
         }
       }
 
-      this.totalCount = mods.length;
-      this.completedCount = 0;
+      this.totalCount = fullScopeMods.length || mods.length;
+      this.completedCount = Math.min(indexOffset, this.totalCount);
       this.activeWait = null;
       this.skipTo = false;
       this.skipToIndex = 0;
@@ -706,7 +719,9 @@
         }
 
         const mod = mods[index];
-        const label = `${String(index + 1).padStart(String(mods.length).length, '0')}/${mods.length}`;
+        const originalIndex = indexOffset + index;
+        const labelTotal = fullScopeMods.length || mods.length;
+        const label = `${String(originalIndex + 1).padStart(String(labelTotal).length, '0')}/${labelTotal}`;
 
         // Reset 5-minute window counter if idle > 5 min
         if (Date.now() - rateState.updatedAt > 5 * 60 * 1000) {
@@ -729,12 +744,12 @@
 
         // Skip-to-index jump
         if (this.skipTo) {
-          if (this.skipToIndex - 1 > index) {
+          if (this.skipToIndex - 1 > originalIndex) {
             this.log(`[${label}] Skipping: <a href="${esc(mod.file.url)}" target="_blank">${esc(mod.file.name)}</a>`);
             buckets.skipToSkipped++;
             this.completedCount++;
             this.updateProgressUI();
-            if (this.skipToIndex - 1 === index + 1) this.skipTo = false;
+            if (this.skipToIndex - 1 === originalIndex + 1) this.skipTo = false;
             continue;
           }
           this.skipTo = false;
@@ -746,6 +761,13 @@
           isNMM,
           latestColCfg.bypassAdsCookie
         );
+
+        // Stopped/destroyed while resolving: do not open dialogs or dispatch this mod.
+        const stoppedAfterResolve = this.destroyed || this.status === 'stopped';
+        if (stoppedAfterResolve && url) {
+          notAttemptedMods = mods.slice(index);
+          break;
+        }
 
         if (!url) {
           const row = this.log(
@@ -779,7 +801,9 @@
           } else {
             failedMods.push(mod);
             buckets.failed++;
-            if (!collectOnly) {
+            if (stoppedAfterResolve) {
+              exceptionStop = true;
+            } else if (!collectOnly) {
               const failureChoice = await this.openFailureDialog(mod);
               if (failureChoice === 'continue') {
                 collectOnly = true;
@@ -801,6 +825,10 @@
             );
             const filename = NC.DOM.sanitizeFilename(mod.file.uri || mod.file.name);
             const dlRes = await NC.Network.downloadFile(url, filename);
+            if (this.destroyed || this.status === 'stopped') {
+              notAttemptedMods = mods.slice(index);
+              break;
+            }
             if (!dlRes?.ok) {
               const a = document.createElement('a');
               a.href = url;
@@ -900,7 +928,9 @@
         failures: [...failedMods],
         haltedMod: haltedMod || null,
         haltedReason: haltedReason || null,
-        indexOffset: Number(options.indexOffset) || 0,
+        indexOffset,
+        startOverPending: !!startOverPending,
+        destinationLabel: isNMM ? 'Mod Manager (Vortex / MO2)' : 'Browser Direct',
         remainder,
         retryMods: terminalKind === 'with-failures' ? [...failedMods] : [],
         terminalKind,
@@ -1146,6 +1176,7 @@
         carriedBuckets: this.bucketsCarriedForward(batch, subset),
         fullScopeMods: [...batch.mods],
         indexOffset: batch.indexOffset || 0,
+        startOverPending: !!batch.startOverPending,
       });
     }
 
@@ -1161,8 +1192,11 @@
       const batch = this.lastBatch;
       if (!batch || !this.summaryEl) return;
       const esc = NC.DOM.escapeHtml;
-      const isNMM = getCfg().collectionDownloader.downloadMethod === 'vortex';
-      const destinationLabel = isNMM ? 'Mod Manager (Vortex / MO2)' : 'Browser Direct';
+      const destinationLabel =
+        batch.destinationLabel ||
+        (getCfg().collectionDownloader.downloadMethod === 'vortex'
+          ? 'Mod Manager (Vortex / MO2)'
+          : 'Browser Direct');
       const buckets = batch.buckets || {};
       const titles = {
         clean: 'Batch finished',
@@ -1686,6 +1720,7 @@
 
       $('#ncSelExport').addEventListener('click', () => {
         closeSelMenu();
+        menuBtn.focus();
         const chosen = this.mods.all.filter((m) => selectedIds.has(m.file.fileId));
         if (!chosen.length) {
           NC.Logger.toast('Select at least one mod to export.', 'info');
@@ -1702,6 +1737,7 @@
 
       $('#ncSelImport').addEventListener('click', () => {
         closeSelMenu();
+        menuBtn.focus();
         const input = document.createElement('input');
         input.type = 'file';
         input.accept = '.json';
@@ -1736,6 +1772,7 @@
       // Fixed version of Select Missing (compare against local folder)
       $('#ncSelMissing').addEventListener('click', () => {
         closeSelMenu();
+        menuBtn.focus();
         const input = document.createElement('input');
         input.type = 'file';
         input.multiple = true;
