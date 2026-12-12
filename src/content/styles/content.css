@@ -374,6 +374,45 @@
   color: #fca5a5 !important;
 }
 
+/* Progress waits, live regions, and skip feedback */
+#nextended-collection-container .nextended-visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  padding: 0 !important;
+  margin: -1px !important;
+}
+
+#nextended-collection-container .nextended-wait-status {
+  width: 100% !important;
+  font-size: 12px !important;
+  line-height: 1.4 !important;
+  color: #cccccc !important;
+  margin-top: 4px !important;
+}
+
+#nextended-collection-container .nextended-wait-status[hidden],
+#nextended-collection-container .nextended-skip-range[hidden] {
+  display: none !important;
+}
+
+#nextended-collection-container .nextended-skip-range {
+  width: 100% !important;
+  font-size: 12px !important;
+  line-height: 1.4 !important;
+  color: #fca5a5 !important;
+  margin-top: 4px !important;
+}
+
+#nextended-collection-container #skipNextBtn[aria-disabled='true'] {
+  opacity: 0.55 !important;
+}
+
 /* Finish summary */
 .nextended-finish-summary {
   background-color: #242424 !important;

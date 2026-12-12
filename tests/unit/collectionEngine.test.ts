@@ -626,3 +626,142 @@ describe('ProgressBarComponent halted status', () => {
     expect(bar.isHalted()).toBe(false);
   });
 });
+
+describe('CollectionEngine waits under pause and skip', () => {
+  const waitTextOf = (engine: CollectionEngine) =>
+    engine.element.querySelector<HTMLElement>('#waitStatus')!;
+
+  /** Drive microtasks and the review dialog until the resolver is first reached under fake timers. */
+  async function driveToFirstDispatch(engine: CollectionEngine, resolveSpy: { mock: { calls: unknown[] } }): Promise<void> {
+    for (let i = 0; i < 60; i++) {
+      await Promise.resolve();
+      document.querySelector<HTMLElement>('#nd-review-start')?.click();
+      if (resolveSpy.mock.calls.length > 0) break;
+      await vi.advanceTimersByTimeAsync(200);
+    }
+    expect(resolveSpy.mock.calls.length).toBeGreaterThan(0);
+    void engine;
+  }
+
+  async function waitForWaitText(engine: CollectionEngine): Promise<string> {
+    for (let i = 0; i < 60; i++) {
+      const el = waitTextOf(engine);
+      if (!el.hidden && el.textContent) return el.textContent;
+      await vi.advanceTimersByTimeAsync(200);
+    }
+    throw new Error('wait status never appeared');
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('preserves remaining pacing time across a pause longer than the wait', async () => {
+    const mods = [makeMod(1), makeMod(2)];
+    await StorageManager.setHistory(seedHistory({}));
+    const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('x'));
+    vi.spyOn(RateLimiter, 'calculateFilePause').mockReturnValue(3);
+    const engine = await makeEngine(mods);
+    const bar = progressBarOf(engine);
+
+    vi.useFakeTimers();
+    const promise = engine.startBatchDownload(mods, { source: 'select', historyTier: null });
+    await driveToFirstDispatch(engine, resolveSpy);
+    await waitForWaitText(engine);
+    expect(bar.element.querySelector('[data-live-polite]')?.textContent).toBe('Pacing pause started.');
+
+    bar.setStatus(ProgressBarStatus.PAUSED);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(resolveSpy).toHaveBeenCalledTimes(1);
+    expect(waitTextOf(engine).textContent).toContain('(paused)');
+    expect(waitTextOf(engine).textContent).toContain('3s');
+
+    bar.setStatus(ProgressBarStatus.DOWNLOADING);
+    await vi.advanceTimersByTimeAsync(3000);
+    const outcome = await promise;
+    expect(outcome).toEqual({ kind: 'completed' });
+    expect(engine.lastBatch!.buckets.handedOff).toBe(2);
+  });
+
+  it('names and skips only the active wait, then inactivates the skip control', async () => {
+    const mods = [makeMod(1), makeMod(2)];
+    await StorageManager.setHistory(seedHistory({}));
+    const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('x'));
+    vi.spyOn(RateLimiter, 'calculateFilePause').mockReturnValue(30);
+    const engine = await makeEngine(mods);
+
+    vi.useFakeTimers();
+    const promise = engine.startBatchDownload(mods, { source: 'select', historyTier: null });
+    await driveToFirstDispatch(engine, resolveSpy);
+    await waitForWaitText(engine);
+
+    const skip = engine.element.querySelector<HTMLButtonElement>('#skipNextBtn')!;
+    expect(skip.textContent).toContain('Skip pacing pause');
+    expect(skip.disabled).toBe(false);
+
+    skip.click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const outcome = await promise;
+
+    expect(outcome).toEqual({ kind: 'completed' });
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+    expect(skip.disabled).toBe(true);
+    expect(skip.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('does not let a stale skip press arm the next wait', async () => {
+    const mods = [makeMod(1), makeMod(2)];
+    await StorageManager.setHistory(seedHistory({}));
+    const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('x'));
+    vi.spyOn(RateLimiter, 'calculateFilePause').mockReturnValue(2);
+    const engine = await makeEngine(mods);
+    progressBarOf(engine).skipPause = true;
+
+    vi.useFakeTimers();
+    const promise = engine.startBatchDownload(mods, { source: 'select', historyTier: null });
+    await driveToFirstDispatch(engine, resolveSpy);
+    await waitForWaitText(engine);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(resolveSpy).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(2000);
+    const outcome = await promise;
+    expect(outcome).toEqual({ kind: 'completed' });
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('suspends a cooldown wait during pause and resumes its remaining time', async () => {
+    const mods = [makeMod(1), makeMod(2)];
+    await StorageManager.setHistory(seedHistory({}));
+    const resolveSpy = vi.spyOn(SingleDownloader, 'resolveDownloadUrl').mockResolvedValue(urlFor('x'));
+    vi.spyOn(RateLimiter, 'registerDownload')
+      .mockResolvedValueOnce({ requiresCooldown: true, waitTimeSec: 30 })
+      .mockResolvedValue({ requiresCooldown: false, waitTimeSec: 0 });
+    const engine = await makeEngine(mods);
+    const bar = progressBarOf(engine);
+
+    vi.useFakeTimers();
+    const promise = engine.startBatchDownload(mods, { source: 'select', historyTier: null });
+    for (let i = 0; i < 60 && !document.querySelector('#nd-review-start'); i++) {
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    document.querySelector<HTMLElement>('#nd-review-start')?.click();
+    const waitNow = await waitForWaitText(engine);
+    expect(waitNow).toContain('Rate-limit cooldown');
+    expect(engine.element.querySelector('#skipNextBtn')?.textContent).toContain('Skip cooldown');
+    expect(resolveSpy).not.toHaveBeenCalled();
+
+    bar.setStatus(ProgressBarStatus.PAUSED);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(resolveSpy).not.toHaveBeenCalled();
+    expect(waitTextOf(engine).textContent).toContain('(paused)');
+
+    bar.setStatus(ProgressBarStatus.DOWNLOADING);
+    await vi.advanceTimersByTimeAsync(30000);
+    const outcome = await promise;
+    expect(outcome).toEqual({ kind: 'completed' });
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+  });
+});

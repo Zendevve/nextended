@@ -146,6 +146,55 @@ export class CollectionEngine {
     });
   }
 
+  /**
+   * One labelled wait (cooldown or pacing pause). Remaining time is
+   * wall-clock based and suspends while paused; skipping ends only this
+   * wait; a skip-to jump ends a pacing wait (the jump then applies at the
+   * next iteration) but never a cooldown. Stop, dispose, and skip all
+   * terminate promptly via the 200ms poll. Start and end announce once.
+   */
+  private async waitWithControls(
+    totalSeconds: number,
+    kind: 'cooldown' | 'pacing pause'
+  ): Promise<void> {
+    if (totalSeconds <= 0) return;
+    this.progressBar.skipPause = false;
+    const label = kind === 'cooldown' ? 'Cooldown' : 'Pacing pause';
+    this.progressBar.announcePolite(`${label} started.`);
+    this.progressBar.setWait(kind, totalSeconds);
+    let remainingMs = totalSeconds * 1000;
+    let lastTick = Date.now();
+    let lastWholeSecond = totalSeconds;
+    try {
+      while (remainingMs > 0) {
+        if (this.disposed || this.progressBar.isStopped()) break;
+        if (this.progressBar.skipPause) {
+          this.progressBar.skipPause = false;
+          break;
+        }
+        if (kind === 'pacing pause' && this.progressBar.skipTo) break;
+        if (this.progressBar.isPaused()) {
+          lastTick = Date.now();
+          this.progressBar.setWait(kind, Math.ceil(remainingMs / 1000));
+          await this.delay(200);
+          continue;
+        }
+        await this.delay(200);
+        const now = Date.now();
+        remainingMs -= now - lastTick;
+        lastTick = now;
+        const wholeSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+        if (wholeSeconds !== lastWholeSecond) {
+          lastWholeSecond = wholeSeconds;
+          this.progressBar.setWait(kind, wholeSeconds);
+        }
+      }
+    } finally {
+      this.progressBar.setWait(null);
+      this.progressBar.announcePolite(`${label} ended.`);
+    }
+  }
+
   async startBatchDownload(
     mods: CollectionModFile[],
     options: StartBatchOptions
@@ -295,6 +344,12 @@ export class CollectionEngine {
       const globalIndex = indexOffset + i;
       const indexStr = `${(globalIndex + 1).toString().padStart(fullScopeCount.toString().length, '0')}/${fullScopeCount}`;
 
+      // Pause observed before dispatch: a pause pressed during the previous
+      // resolve/delivery takes effect here, before this mod is dispatched.
+      while (this.progressBar.isPaused() && !this.disposed && !this.progressBar.isStopped()) {
+        await this.delay(200);
+      }
+
       if (this.disposed || this.progressBar.isStopped()) {
         if (!this.disposed) {
           this.console.log('Batch download aborted by user.', LogType.INFO);
@@ -328,13 +383,7 @@ export class CollectionEngine {
       }
       if (rateLimitCheck.requiresCooldown) {
         this.console.log(`Reached 200 downloads cap. Waiting 5 minutes to prevent account suspension...`, LogType.INFO);
-        let remain = rateLimitCheck.waitTimeSec;
-        while (remain > 0) {
-          if (this.disposed || this.progressBar.isStopped()) break;
-          this.console.log(`Cooldown remaining: ${Math.floor(remain / 60)}m ${remain % 60}s...`);
-          await this.delay(1000);
-          remain--;
-        }
+        await this.waitWithControls(rateLimitCheck.waitTimeSec, 'cooldown');
         if (this.disposed || this.progressBar.isStopped()) {
           notAttempted = mods.slice(i);
           break;
@@ -427,18 +476,8 @@ export class CollectionEngine {
           config.pauseBetweenDownloadSec
         );
 
-        let pauseRemaining = pauseSec;
-        while (pauseRemaining > 0) {
-          if (this.disposed || this.progressBar.skipPause || this.progressBar.skipTo || this.progressBar.isStopped()) {
-            this.progressBar.skipPause = false;
-            break;
-          }
-          if (this.progressBar.isPaused()) {
-            await this.delay(200);
-            continue;
-          }
-          await this.delay(1000);
-          pauseRemaining--;
+        if (pauseSec > 0 && !this.disposed && !this.progressBar.isStopped()) {
+          await this.waitWithControls(pauseSec, 'pacing pause');
         }
       }
     }
@@ -485,6 +524,15 @@ export class CollectionEngine {
           ? ProgressBarStatus.STOPPED
           : ProgressBarStatus.FINISHED
     );
+    if (terminalKind === 'halted') {
+      this.progressBar.announceAssertive('Batch halted.');
+    } else if (terminalKind === 'stopped') {
+      this.progressBar.announcePolite('Batch stopped.');
+    } else if (terminalKind === 'with-failures') {
+      this.progressBar.announcePolite('Batch finished with failures.');
+    } else {
+      this.progressBar.announcePolite('Batch finished.');
+    }
     if (failedMods.length > 0) {
       this.console.log(`Completed with ${failedMods.length} failed mod(s):`, LogType.ERROR);
       failedMods.forEach((m) => {
