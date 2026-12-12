@@ -1,5 +1,6 @@
 import { CollectionModFile } from '../../../../common/types';
 import { Logger } from '../../../../common/logger';
+import { escapeHtml } from '../utils/escapeHtml';
 import { openDialog, DialogHandle } from './dialogHost';
 
 /** A single checked file as serialized into a selection JSON document. */
@@ -39,11 +40,34 @@ export class SelectModsModalComponent {
   private searchInput!: HTMLInputElement;
   private sortSelect!: HTMLSelectElement;
   private statusEl!: HTMLElement;
+  private selectAllBtn!: HTMLButtonElement;
+  private deselectAllBtn!: HTMLButtonElement;
+  private emptyStateEl!: HTMLElement;
   private dialog: DialogHandle<unknown> | null = null;
 
-  constructor(mods: CollectionModFile[], onDownloadSelected: (selected: CollectionModFile[]) => void) {
+  /** Selected file ids; the single source of truth, independent of which rows are rendered. */
+  private selectedIds: Set<number>;
+  /** Rows currently rendered, in display order. Range selection applies within this list. */
+  private currentView: CollectionModFile[] = [];
+  /** File id where the last plain toggle happened; a shifted toggle extends from here. */
+  private anchorFileId: number | null = null;
+  private pendingClickIntent: { fileId: number; shiftKey: boolean; checkedAfter: boolean | null } | null = null;
+  private pendingKeyboardIntent: { fileId: number; shiftKey: boolean; checkedBefore: boolean } | null = null;
+  private keyboardAppliedToggle: {
+    fileId: number;
+    checked: boolean;
+    shiftKey: boolean;
+    record: object;
+  } | null = null;
+
+  constructor(
+    mods: CollectionModFile[],
+    onDownloadSelected: (selected: CollectionModFile[]) => void,
+    initialSelectedIds?: Iterable<number>
+  ) {
     this.mods = mods;
     this.onDownloadSelected = onDownloadSelected;
+    this.selectedIds = new Set(initialSelectedIds ?? []);
     this.gameDomain = this.deriveGameDomain();
     this.collectionSlug = this.deriveCollectionSlug();
 
@@ -83,9 +107,11 @@ export class SelectModsModalComponent {
           </div>
         </div>
 
-        <div class="flex gap-2 mb-3">
-          <input type="search" id="searchModsInput" placeholder="Search mods..." class="p-1 rounded bg-surface-low border border-neutral-moderate text-white flex-1 text-sm">
-          <select id="sortModsSelect" class="p-1 rounded bg-surface-low border border-neutral-moderate text-white text-sm">
+        <div class="flex gap-2 mb-3 nextended-select-controls">
+          <label for="searchModsInput" class="nextended-select-control-label">Search mods</label>
+          <input type="search" id="searchModsInput" aria-label="Search mods" placeholder="Search mods..." class="p-1 rounded bg-surface-low border border-neutral-moderate text-white flex-1 text-sm">
+          <label for="sortModsSelect" class="nextended-select-control-label">Sort mods</label>
+          <select id="sortModsSelect" aria-label="Sort mods" class="p-1 rounded bg-surface-low border border-neutral-moderate text-white text-sm">
             <option value="name_asc">Mod Name (A-Z)</option>
             <option value="name_desc">Mod Name (Z-A)</option>
             <option value="size_desc">Size (Largest)</option>
@@ -104,6 +130,11 @@ export class SelectModsModalComponent {
         <div class="flex-1 overflow-y-auto border border-neutral-moderate/40 rounded p-2 flex flex-col gap-1 mb-3" id="modsListContainer">
         </div>
 
+        <div class="nextended-select-empty" id="noModsResults" role="status" hidden>
+          <span>No mods match your search.</span>
+          <button type="button" class="px-2 py-1 bg-surface-low border border-neutral-moderate rounded text-xs hover:text-white" id="clearSearchBtn">Clear search</button>
+        </div>
+
         <div class="hidden text-xs mb-3" id="selectionStatus" role="status"></div>
 
         <div class="flex justify-end gap-2">
@@ -119,21 +150,40 @@ export class SelectModsModalComponent {
     this.searchInput = this.element.querySelector('#searchModsInput') as HTMLInputElement;
     this.sortSelect = this.element.querySelector('#sortModsSelect') as HTMLSelectElement;
     this.statusEl = this.element.querySelector('#selectionStatus') as HTMLElement;
+    this.selectAllBtn = this.element.querySelector('#selectAllBtn') as HTMLButtonElement;
+    this.deselectAllBtn = this.element.querySelector('#deselectAllBtn') as HTMLButtonElement;
+    this.emptyStateEl = this.element.querySelector('#noModsResults') as HTMLElement;
 
     this.searchInput.addEventListener('input', () => this.filterAndSort());
     this.sortSelect.addEventListener('change', () => this.filterAndSort());
 
-    this.element.querySelector('#selectAllBtn')?.addEventListener('click', () => {
-      this.modsListContainer.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((cb) => {
-        cb.checked = true;
-      });
+    this.element.querySelector('#clearSearchBtn')?.addEventListener('click', () => {
+      this.searchInput.value = '';
+      this.filterAndSort();
+      this.searchInput.focus();
+    });
+
+    this.modsListContainer.addEventListener('click', (event) => this.onRowClick(event));
+    this.modsListContainer.addEventListener('change', (event) => this.onRowChange(event));
+    this.modsListContainer.addEventListener('keydown', (event) => this.onRowKeyDown(event));
+    this.modsListContainer.addEventListener('keyup', (event) => this.onRowKeyUp(event));
+    this.modsListContainer.addEventListener('focusout', (event) => this.onRowFocusOut(event));
+
+    this.selectAllBtn?.addEventListener('click', () => {
+      for (const mod of this.currentView) {
+        this.selectedIds.add(mod.fileId);
+        const cb = this.checkboxFor(mod.fileId);
+        if (cb) cb.checked = true;
+      }
       this.updateSelectedCount();
     });
 
-    this.element.querySelector('#deselectAllBtn')?.addEventListener('click', () => {
-      this.modsListContainer.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((cb) => {
-        cb.checked = false;
-      });
+    this.deselectAllBtn?.addEventListener('click', () => {
+      for (const mod of this.currentView) {
+        this.selectedIds.delete(mod.fileId);
+        const cb = this.checkboxFor(mod.fileId);
+        if (cb) cb.checked = false;
+      }
       this.updateSelectedCount();
     });
 
@@ -151,8 +201,16 @@ export class SelectModsModalComponent {
   }
 
   private filterAndSort() {
+    // Adopt any rendered checkbox state into the set before the rows are rebuilt,
+    // so state set on the visible rows is never lost by a re-render.
+    this.syncVisibleDomToSet();
+    // A new view starts a fresh range anchor.
+    this.anchorFileId = null;
+    this.pendingClickIntent = null;
+    this.pendingKeyboardIntent = null;
+
     const q = this.searchInput.value.toLowerCase();
-    let filtered = this.mods.filter(
+    const filtered = this.mods.filter(
       (m) => m.file.mod.name.toLowerCase().includes(q) || m.file.name.toLowerCase().includes(q)
     );
 
@@ -165,44 +223,232 @@ export class SelectModsModalComponent {
     this.renderModList(filtered);
   }
 
+  private checkboxFor(fileId: number): HTMLInputElement | null {
+    return this.modsListContainer.querySelector<HTMLInputElement>(`input[data-file-id="${fileId}"]`);
+  }
+
+  private syncVisibleDomToSet(): void {
+    this.modsListContainer
+      .querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
+      .forEach((cb) => {
+        const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+        if (!fileId) return;
+        if (cb.checked) this.selectedIds.add(fileId);
+        else this.selectedIds.delete(fileId);
+      });
+  }
+
+  private updateBulkActionLabels(): void {
+    const filtered = this.searchInput.value !== '';
+    if (this.selectAllBtn) this.selectAllBtn.textContent = filtered ? 'Select all shown' : 'Select All';
+    if (this.deselectAllBtn) this.deselectAllBtn.textContent = filtered ? 'Deselect all shown' : 'Deselect All';
+  }
+
+  private focusCheckbox(fileId: number): void {
+    const cb = this.checkboxFor(fileId);
+    if (!cb) return;
+    try {
+      cb.focus({ preventScroll: true });
+    } catch {
+      cb.focus();
+    }
+  }
+
+  private captureFocusedRow(): { fileId: number; index: number } | null {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLInputElement) || !this.modsListContainer.contains(active)) return null;
+    const fileId = Number.parseInt(active.dataset.fileId || '0', 10);
+    if (!fileId) return null;
+    const boxes = Array.from(
+      this.modsListContainer.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
+    );
+    const index = boxes.indexOf(active);
+    return index >= 0 ? { fileId, index } : null;
+  }
+
+  private restoreFocusedRow(captured: { fileId: number; index: number } | null): void {
+    if (!captured) return;
+    if (this.currentView.some((m) => m.fileId === captured.fileId)) {
+      this.focusCheckbox(captured.fileId);
+      return;
+    }
+    if (this.currentView.length === 0) {
+      const clearBtn = this.element.querySelector<HTMLButtonElement>('#clearSearchBtn');
+      if (clearBtn) clearBtn.focus();
+      return;
+    }
+    const nearest = this.currentView[Math.min(captured.index, this.currentView.length - 1)];
+    this.focusCheckbox(nearest.fileId);
+  }
+
   private renderModList(mods: CollectionModFile[]) {
+    const focusedRow = this.captureFocusedRow();
+    this.currentView = mods;
     this.modsListContainer.innerHTML = '';
     mods.forEach((mod, idx) => {
       const row = document.createElement('label');
-      row.className = 'flex items-center gap-2 p-1.5 hover:bg-surface-low rounded cursor-pointer text-xs select-none border-b border-neutral-moderate/20';
+      row.className =
+        'nextended-select-row flex items-center gap-2 p-1.5 hover:bg-surface-low rounded cursor-pointer text-xs select-none border-b border-neutral-moderate/20';
       row.innerHTML = `
-        <input type="checkbox" data-file-id="${mod.fileId}" class="accent-primary-moderate">
+        <input type="checkbox" data-file-id="${mod.fileId}" class="accent-primary-moderate nextended-select-checkbox">
         <span class="text-neutral-moderate w-8">#${idx + 1}</span>
-        <span class="font-semibold flex-1 truncate">${mod.file.mod.name}</span>
-        <span class="text-neutral-moderate truncate flex-1">${mod.file.name}</span>
+        <span class="font-semibold flex-1 nextended-select-row-name" title="${escapeHtml(mod.file.mod.name)}">${escapeHtml(mod.file.mod.name)}</span>
+        <span class="text-neutral-moderate flex-1 nextended-select-row-name" title="${escapeHtml(mod.file.name)}">${escapeHtml(mod.file.name)}</span>
         <span class="w-16 text-right">${this.formatSize(mod.file.size)}</span>
         <span class="px-1.5 py-0.5 rounded text-[10px] ${mod.optional ? 'bg-surface-low border border-neutral-moderate' : 'bg-primary-moderate text-white'}">${mod.optional ? 'OPT' : 'REQ'}</span>
       `;
-
-      row.querySelector('input')?.addEventListener('change', () => this.updateSelectedCount());
+      const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      if (cb) cb.checked = this.selectedIds.has(mod.fileId);
+      const nameSpans = row.querySelectorAll<HTMLSpanElement>('.nextended-select-row-name');
+      if (nameSpans[0]) nameSpans[0].title = mod.file.mod.name;
+      if (nameSpans[1]) nameSpans[1].title = mod.file.name;
       this.modsListContainer.appendChild(row);
     });
+    if (this.emptyStateEl) this.emptyStateEl.hidden = mods.length !== 0;
+    this.updateBulkActionLabels();
+    this.updateSelectedCount();
+    this.restoreFocusedRow(focusedRow);
+  }
+
+  private resolveRowCheckbox(target: EventTarget | null): HTMLInputElement | null {
+    if (!(target instanceof HTMLElement)) return null;
+    if (target instanceof HTMLInputElement && target.type === 'checkbox') return target;
+    const label = target.closest('label');
+    return label?.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? null;
+  }
+
+  private onRowClick(event: MouseEvent): void {
+    const cb = this.resolveRowCheckbox(event.target);
+    if (!cb) return;
+    const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+    if (!fileId) return;
+    if (!(event.target instanceof HTMLInputElement)) {
+      // A click on the row label is forwarded to its checkbox next; remember the
+      // modifier there so the forwarded click does not lose it.
+      this.pendingClickIntent = { fileId, shiftKey: event.shiftKey, checkedAfter: null };
+      return;
+    }
+    let shiftKey = event.shiftKey;
+    if (this.pendingClickIntent?.fileId === fileId && this.pendingClickIntent.checkedAfter === null) {
+      shiftKey = shiftKey || this.pendingClickIntent.shiftKey;
+    }
+    if (this.pendingKeyboardIntent?.fileId === fileId) {
+      shiftKey = shiftKey || this.pendingKeyboardIntent.shiftKey;
+    }
+    this.pendingClickIntent = { fileId, shiftKey, checkedAfter: cb.checked };
+  }
+
+  private onRowChange(event: Event): void {
+    const cb = this.resolveRowCheckbox(event.target);
+    if (!cb || !(event.target instanceof HTMLInputElement)) return;
+    const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+    if (!fileId) return;
+
+    const applied = this.keyboardAppliedToggle;
+    if (applied && applied.fileId === fileId) {
+      this.keyboardAppliedToggle = null;
+      this.pendingClickIntent = null;
+      if (this.pendingKeyboardIntent?.fileId === fileId) this.pendingKeyboardIntent = null;
+      cb.checked = applied.checked;
+      this.applyToggle(fileId, applied.checked, applied.shiftKey);
+      return;
+    }
+
+    this.syncVisibleDomToSet();
+
+    let shiftKey = (event as MouseEvent).shiftKey || false;
+    if (this.pendingClickIntent?.fileId === fileId) {
+      const intent = this.pendingClickIntent;
+      if (intent.checkedAfter === null || intent.checkedAfter === cb.checked) {
+        shiftKey = shiftKey || intent.shiftKey;
+      }
+      this.pendingClickIntent = null;
+    }
+    if (this.pendingKeyboardIntent?.fileId === fileId) {
+      shiftKey = shiftKey || this.pendingKeyboardIntent.shiftKey;
+      this.pendingKeyboardIntent = null;
+    }
+    this.applyToggle(fileId, cb.checked, shiftKey);
+  }
+
+  private onRowKeyDown(event: KeyboardEvent): void {
+    if (event.key !== ' ' && event.key !== 'Spacebar') return;
+    const cb = this.resolveRowCheckbox(event.target);
+    if (!cb || !(event.target instanceof HTMLInputElement) || event.repeat) return;
+    const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+    if (!fileId) return;
+    this.pendingKeyboardIntent = { fileId, shiftKey: event.shiftKey, checkedBefore: cb.checked };
+  }
+
+  private onRowKeyUp(event: KeyboardEvent): void {
+    if (event.key !== ' ' && event.key !== 'Spacebar') return;
+    const cb = this.resolveRowCheckbox(event.target);
+    if (!cb || !(event.target instanceof HTMLInputElement)) return;
+    const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+    if (!fileId) return;
+    const intent = this.pendingKeyboardIntent;
+    if (!intent || intent.fileId !== fileId) return;
+    // Space activates a checkbox on keyup. Applying the toggle here and
+    // preventing the default activation keeps keyboard toggles single.
+    event.preventDefault();
+    this.pendingKeyboardIntent = null;
+    this.pendingClickIntent = null;
+    const checked = !intent.checkedBefore;
+    cb.checked = checked;
+    const record: object = {};
+    this.keyboardAppliedToggle = { fileId, checked, shiftKey: intent.shiftKey, record };
+    setTimeout(() => {
+      if (this.keyboardAppliedToggle?.record === record) this.keyboardAppliedToggle = null;
+    }, 0);
+    this.applyToggle(fileId, checked, intent.shiftKey);
+  }
+
+  private onRowFocusOut(event: FocusEvent): void {
+    const cb = this.resolveRowCheckbox(event.target);
+    if (!cb) return;
+    const fileId = Number.parseInt(cb.dataset.fileId || '0', 10);
+    if (this.pendingKeyboardIntent?.fileId === fileId) this.pendingKeyboardIntent = null;
+  }
+
+  /** Apply one checkbox toggle to the set. A shifted toggle extends from the anchor across the current view. */
+  private applyToggle(fileId: number, checked: boolean, shiftKey: boolean): void {
+    const endpointIndex = this.currentView.findIndex((m) => m.fileId === fileId);
+    const anchorIndex =
+      this.anchorFileId === null ? -1 : this.currentView.findIndex((m) => m.fileId === this.anchorFileId);
+
+    if (shiftKey && endpointIndex >= 0 && anchorIndex >= 0) {
+      const from = Math.min(anchorIndex, endpointIndex);
+      const to = Math.max(anchorIndex, endpointIndex);
+      for (const mod of this.currentView.slice(from, to + 1)) {
+        if (checked) this.selectedIds.add(mod.fileId);
+        else this.selectedIds.delete(mod.fileId);
+        const cb = this.checkboxFor(mod.fileId);
+        if (cb) cb.checked = checked;
+      }
+      this.updateSelectedCount();
+      if (this.anchorFileId !== null) this.focusCheckbox(this.anchorFileId);
+      return;
+    }
+
+    this.anchorFileId = fileId;
+    if (checked) this.selectedIds.add(fileId);
+    else this.selectedIds.delete(fileId);
     this.updateSelectedCount();
   }
 
   private getSelectedMods(): CollectionModFile[] {
-    const checkedIds = new Set(
-      Array.from(this.modsListContainer.querySelectorAll<HTMLInputElement>('input[type="checkbox"]:checked')).map(
-        (cb) => Number.parseInt(cb.dataset.fileId || '0', 10)
-      )
-    );
-    return this.mods.filter((m) => checkedIds.has(m.fileId));
+    this.syncVisibleDomToSet();
+    return this.mods.filter((m) => this.selectedIds.has(m.fileId));
   }
 
   private updateSelectedCount() {
-    const checked = this.modsListContainer.querySelectorAll<HTMLInputElement>('input[type="checkbox"]:checked');
-    const count = checked.length;
+    let count = 0;
     let totalKb = 0;
-    checked.forEach((cb) => {
-      const fid = Number.parseInt(cb.dataset.fileId || '0', 10);
-      const mod = this.mods.find((m) => m.fileId === fid);
-      if (mod) totalKb += mod.file.size;
-    });
+    for (const mod of this.mods) {
+      if (!this.selectedIds.has(mod.fileId)) continue;
+      count += 1;
+      totalKb += mod.file.size;
+    }
     this.selectedCountEl.textContent = `${count} mods selected`;
     this.totalSizeEl.textContent = this.formatSize(totalKb);
   }
@@ -283,12 +529,11 @@ export class SelectModsModalComponent {
     const wantedIds = new Set(entries.map((entry) => entry.fileId));
     const matchedIds = new Set(this.mods.filter((m) => wantedIds.has(m.fileId)).map((m) => m.fileId));
 
-    this.modsListContainer
-      .querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
-      .forEach((cb) => {
-        cb.checked = matchedIds.has(Number.parseInt(cb.dataset.fileId || '0', 10));
-      });
-    this.updateSelectedCount();
+    this.selectedIds = matchedIds;
+    this.anchorFileId = null;
+    this.pendingClickIntent = null;
+    this.pendingKeyboardIntent = null;
+    this.renderModList(this.currentView);
 
     const matched = matchedIds.size;
     const ignored = entries.length - matched;

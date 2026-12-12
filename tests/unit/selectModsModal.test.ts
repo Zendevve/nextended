@@ -269,4 +269,335 @@ describe('SelectModsModalComponent', () => {
       expect(statusOf(modal).textContent).toContain('Import failed');
     });
   });
+
+  describe('selection state, ranges, and focus', () => {
+    const flushAsync = async (): Promise<void> => {
+      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    const toggleTo = (modal: SelectModsModalComponent, fileId: number, checked: boolean): void => {
+      const cb = checkbox(modal, fileId);
+      cb.checked = checked;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    // A dispatched click activates the checkbox in the test DOM (toggles, then
+    // fires click and change), which mirrors a trusted browser click.
+    const shiftClick = (modal: SelectModsModalComponent, fileId: number): void => {
+      const cb = checkbox(modal, fileId);
+      cb.focus();
+      cb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+    };
+
+    const pressSpace = async (
+      modal: SelectModsModalComponent,
+      fileId: number,
+      shiftKey: boolean
+    ): Promise<void> => {
+      const cb = checkbox(modal, fileId);
+      cb.focus();
+      cb.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true, shiftKey })
+      );
+      cb.dispatchEvent(
+        new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true, shiftKey })
+      );
+      await flushAsync();
+    };
+
+    const setSearch = (modal: SelectModsModalComponent, value: string): HTMLInputElement => {
+      const input = modal.element.querySelector<HTMLInputElement>('#searchModsInput')!;
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return input;
+    };
+
+    const setSort = (modal: SelectModsModalComponent, value: string): HTMLSelectElement => {
+      const select = modal.element.querySelector<HTMLSelectElement>('#sortModsSelect')!;
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      return select;
+    };
+
+    const sizeText = (modal: SelectModsModalComponent): string =>
+      modal.element.querySelector<HTMLElement>('#selectedModsSize')!.textContent || '';
+
+    const makeCustomModal = (
+      mods: CollectionModFile[],
+      initialSelectedIds?: number[]
+    ): { modal: SelectModsModalComponent; onDownloadSelected: ReturnType<typeof vi.fn> } => {
+      const onDownloadSelected = vi.fn();
+      const modal =
+        initialSelectedIds === undefined
+          ? new SelectModsModalComponent(mods, onDownloadSelected)
+          : new SelectModsModalComponent(mods, onDownloadSelected, initialSelectedIds);
+      modal.open();
+      return { modal, onDownloadSelected };
+    };
+
+    const customMods = (): CollectionModFile[] => [
+      makeMod(2001, 'Alpha.esp', 'Alpha', 1024, false),
+      makeMod(2002, 'Bravo.esp', 'Bravo', 1024, false),
+      makeMod(2003, 'Charlie.esp', 'Charlie', 1024, false),
+      makeMod(2004, 'Delta.esp', 'Delta', 1024, false),
+      makeMod(2005, 'Echo.esp', 'Echo', 1024, false)
+    ];
+
+    it('keeps selection, count, and size while searching and sorting', () => {
+      const modal = makeModal();
+      toggleTo(modal, 1001, true);
+      toggleTo(modal, 1003, true);
+      expect(countText(modal)).toBe('2 mods selected');
+      expect(sizeText(modal)).toBe('6.00 MB');
+
+      setSearch(modal, 'Sword');
+      expect(checkbox(modal, 1001).checked).toBe(true);
+      expect(countText(modal)).toBe('2 mods selected');
+      expect(sizeText(modal)).toBe('6.00 MB');
+
+      setSearch(modal, '');
+      expect(checkbox(modal, 1001).checked).toBe(true);
+      expect(checkbox(modal, 1003).checked).toBe(true);
+
+      setSort(modal, 'size_desc');
+      expect(checkbox(modal, 1001).checked).toBe(true);
+      expect(checkbox(modal, 1003).checked).toBe(true);
+      expect(countText(modal)).toBe('2 mods selected');
+    });
+
+    it('exports and downloads selections that are currently filtered out of view', () => {
+      const { modal, onDownloadSelected } = makeCustomModal(MODS);
+      toggleTo(modal, 1001, true);
+      toggleTo(modal, 1003, true);
+      setSearch(modal, 'Sword');
+
+      const { blobs } = captureExportDownload();
+      clickButton(modal, '#exportSelectionBtn');
+      return blobs[0].text().then((text) => {
+        const doc = JSON.parse(text) as SelectionDocument;
+        expect(doc.files.map((f) => f.fileId)).toEqual([1001, 1003]);
+
+        setSearch(modal, 'Sword');
+        clickButton(modal, '#confirmDownloadBtn');
+        expect(onDownloadSelected).toHaveBeenCalledTimes(1);
+        const downloaded = onDownloadSelected.mock.calls[0][0] as CollectionModFile[];
+        expect(downloaded.map((m) => m.fileId)).toEqual([1001, 1003]);
+      });
+    });
+
+    it('selects a contiguous range with Shift+click and restores focus to the anchor row', () => {
+      const { modal } = makeCustomModal(customMods());
+      toggleTo(modal, 2001, true);
+
+      shiftClick(modal, 2004);
+      expect(checkbox(modal, 2001).checked).toBe(true);
+      expect(checkbox(modal, 2002).checked).toBe(true);
+      expect(checkbox(modal, 2003).checked).toBe(true);
+      expect(checkbox(modal, 2004).checked).toBe(true);
+      expect(checkbox(modal, 2005).checked).toBe(false);
+      expect(countText(modal)).toBe('4 mods selected');
+      expect(document.activeElement).toBe(checkbox(modal, 2001));
+
+      // Toggling the endpoint off turns the whole anchored range off.
+      shiftClick(modal, 2002);
+      expect(checkbox(modal, 2001).checked).toBe(false);
+      expect(checkbox(modal, 2002).checked).toBe(false);
+      expect(checkbox(modal, 2003).checked).toBe(true);
+      expect(checkbox(modal, 2004).checked).toBe(true);
+      expect(countText(modal)).toBe('2 mods selected');
+      expect(document.activeElement).toBe(checkbox(modal, 2001));
+    });
+
+    it('selects a contiguous range by keyboard only, including Shift+Space', async () => {
+      const { modal } = makeCustomModal(customMods());
+
+      await pressSpace(modal, 2001, false);
+      expect(checkbox(modal, 2001).checked).toBe(true);
+
+      await pressSpace(modal, 2003, true);
+      expect(checkbox(modal, 2001).checked).toBe(true);
+      expect(checkbox(modal, 2002).checked).toBe(true);
+      expect(checkbox(modal, 2003).checked).toBe(true);
+      expect(checkbox(modal, 2004).checked).toBe(false);
+      expect(checkbox(modal, 2005).checked).toBe(false);
+      expect(countText(modal)).toBe('3 mods selected');
+      expect(document.activeElement).toBe(checkbox(modal, 2001));
+    });
+
+    it('resets the range anchor when the view changes by search', () => {
+      const { modal } = makeCustomModal(customMods());
+      toggleTo(modal, 2001, true);
+
+      setSearch(modal, 'a');
+      setSearch(modal, '');
+
+      shiftClick(modal, 2003);
+      expect(checkbox(modal, 2001).checked).toBe(true);
+      expect(checkbox(modal, 2002).checked).toBe(false);
+      expect(checkbox(modal, 2003).checked).toBe(true);
+      expect(countText(modal)).toBe('2 mods selected');
+    });
+
+    it('imports into the full selection even when a filter hides matching rows', async () => {
+      const modal = makeModal();
+      setSearch(modal, 'Sword');
+
+      const doc: SelectionDocument = {
+        version: 1,
+        gameDomain: GAME_DOMAIN,
+        collectionSlug: COLLECTION_SLUG,
+        exportedAt: '2026-09-21T00:00:00.000Z',
+        files: [1001, 1002, 1003].map((fileId) => {
+          const mod = MODS.find((m) => m.fileId === fileId)!;
+          return {
+            fileId,
+            modId: mod.file.mod.modId,
+            modName: mod.file.mod.name,
+            fileName: mod.file.name,
+            sizeKb: mod.file.size,
+            optional: mod.optional
+          };
+        })
+      };
+      await importJson(modal, JSON.stringify(doc));
+
+      expect(countText(modal)).toBe('3 mods selected');
+      expect(statusOf(modal).textContent).toContain('3 files checked');
+
+      setSearch(modal, '');
+      expect(checkbox(modal, 1001).checked).toBe(true);
+      expect(checkbox(modal, 1002).checked).toBe(true);
+      expect(checkbox(modal, 1003).checked).toBe(true);
+    });
+
+    it('leaves the full selection untouched when an import is malformed', async () => {
+      const modal = makeModal();
+      toggleTo(modal, 1001, true);
+      setSearch(modal, 'Sword');
+
+      await importJson(modal, 'definitely not json {{{');
+      expect(statusOf(modal).textContent).toContain('Import failed');
+
+      setSearch(modal, '');
+      expect(checkbox(modal, 1001).checked).toBe(true);
+      expect(countText(modal)).toBe('1 mods selected');
+    });
+
+    it('labels bulk actions for the shown rows while filtered and keeps off-view selections', () => {
+      const modal = makeModal();
+      toggleTo(modal, 1002, true);
+
+      setSearch(modal, 'Sword');
+      const selectAll = modal.element.querySelector<HTMLButtonElement>('#selectAllBtn')!;
+      const deselectAll = modal.element.querySelector<HTMLButtonElement>('#deselectAllBtn')!;
+      expect(selectAll.textContent).toMatch(/select all shown/i);
+      expect(deselectAll.textContent).toMatch(/deselect all shown/i);
+
+      selectAll.click();
+      expect(countText(modal)).toBe('2 mods selected');
+
+      deselectAll.click();
+      expect(countText(modal)).toBe('1 mods selected');
+
+      setSearch(modal, '');
+      expect(checkbox(modal, 1002).checked).toBe(true);
+      expect(checkbox(modal, 1001).checked).toBe(false);
+      expect(modal.element.querySelector('#selectAllBtn')!.textContent).toMatch(/select all/i);
+      expect(modal.element.querySelector('#selectAllBtn')!.textContent).not.toMatch(/shown/i);
+    });
+
+    it('shows an inline empty result with a clear action instead of a blank list', () => {
+      const modal = makeModal();
+      setSearch(modal, 'no-such-mod-anywhere');
+
+      expect(modal.element.querySelectorAll('input[type="checkbox"]').length).toBe(0);
+      expect(modal.element.textContent).toMatch(/no mods match/i);
+      const clear = Array.from(modal.element.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+        /clear search/i.test(b.textContent || '')
+      );
+      expect(clear, 'clear-search action').toBeDefined();
+
+      clear!.click();
+      const search = modal.element.querySelector<HTMLInputElement>('#searchModsInput')!;
+      expect(search.value).toBe('');
+      expect(modal.element.querySelectorAll('input[type="checkbox"]').length).toBe(MODS.length);
+      expect(document.activeElement).toBe(search);
+    });
+
+    it('never moves focus out of the search box while typing or the sort control while sorting', () => {
+      const modal = makeModal();
+      const search = modal.element.querySelector<HTMLInputElement>('#searchModsInput')!;
+      search.focus();
+      for (const ch of 'sword') {
+        search.value += ch;
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+        expect(document.activeElement).toBe(search);
+      }
+      expect(search.value).toBe('sword');
+      expect(checkbox(modal, 1001).checked).toBe(false);
+
+      const sort = setSort(modal, 'size_asc');
+      sort.focus();
+      sort.value = 'size_desc';
+      sort.dispatchEvent(new Event('change', { bubbles: true }));
+      expect(document.activeElement).toBe(sort);
+    });
+
+    it('restores row focus to the same mod, or the nearest remaining row, after a rebuild', () => {
+      const modal = makeModal();
+      checkbox(modal, 1002).focus();
+      setSearch(modal, 'Extra');
+      expect(document.activeElement).toBe(checkbox(modal, 1002));
+
+      const other = makeModal();
+      checkbox(other, 1003).focus();
+      setSearch(other, 'Sword');
+      expect(document.activeElement).toBe(checkbox(other, 1001));
+    });
+
+    it('starts from caller-provided selected ids when given', () => {
+      const { modal } = makeCustomModal(MODS, [1001, 1003]);
+      expect(checkbox(modal, 1001).checked).toBe(true);
+      expect(checkbox(modal, 1002).checked).toBe(false);
+      expect(checkbox(modal, 1003).checked).toBe(true);
+      expect(countText(modal)).toBe('2 mods selected');
+      expect(sizeText(modal)).toBe('6.00 MB');
+    });
+
+    it('gives the search and sort controls accessible names', () => {
+      const modal = makeModal();
+      const accessibleName = (controlSelector: string, labelFor: string): string => {
+        const control = modal.element.querySelector(controlSelector)!;
+        return (
+          control.getAttribute('aria-label') ||
+          modal.element.querySelector(`label[for="${labelFor}"]`)?.textContent ||
+          ''
+        );
+      };
+      expect(accessibleName('#searchModsInput', 'searchModsInput')).toMatch(/search/i);
+      expect(accessibleName('#sortModsSelect', 'sortModsSelect')).toMatch(/sort/i);
+    });
+
+    it('renders mod and file names as text that wraps, with the full name available as a supplement', () => {
+      const modPayload = '<img src="x" onerror="alert(1)">';
+      const filePayload = '<svg onload="alert(2)">';
+      const payloadMods = [
+        makeMod(2001, `${filePayload} Alpha.esp`, modPayload, 1024, false),
+        makeMod(2002, 'Bravo.esp', 'Bravo', 1024, false)
+      ];
+      const { modal } = makeCustomModal(payloadMods);
+      const row = checkbox(modal, 2001).closest('label')!;
+      expect(row.textContent).toContain(modPayload);
+      expect(row.textContent).toContain(filePayload);
+      expect(row.querySelector('img')).toBeNull();
+      expect(row.querySelector('svg')).toBeNull();
+
+      const titled = Array.from(row.querySelectorAll<HTMLSpanElement>('span')).filter(
+        (s) => s.getAttribute('title') === modPayload
+      );
+      expect(titled.length).toBeGreaterThan(0);
+      expect(titled[0].className).not.toContain('truncate');
+    });
+  });
 });

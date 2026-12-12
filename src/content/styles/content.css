@@ -206,6 +206,48 @@
   }
 }
 
+/* Selection rows and revision diff entries: names wrap instead of truncating. */
+.nextended-modal .nextended-select-row {
+  align-items: flex-start !important;
+}
+
+.nextended-modal .nextended-select-row-name {
+  min-width: 0 !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+}
+
+.nextended-modal .nextended-select-checkbox {
+  flex: none !important;
+  margin-top: 2px !important;
+}
+
+.nextended-modal .nextended-select-empty {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  flex-wrap: wrap !important;
+  padding: 12px !important;
+  margin-bottom: 12px !important;
+  font-size: 12px !important;
+}
+
+.nextended-modal .nextended-select-empty[hidden] {
+  display: none !important;
+}
+
+.nextended-modal .nextended-diff-entry {
+  font-size: 11px !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+}
+
+.nextended-modal .nextended-diff-outcome {
+  padding: 12px !important;
+  text-align: center !important;
+}
+
 .nextended-archive-actions {
   margin-top: 8px !important;
   padding: 6px !important;
