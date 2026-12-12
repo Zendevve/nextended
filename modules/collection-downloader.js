@@ -261,7 +261,6 @@
       this.progressStatusEl = $('#ncProgressStatus');
       this.progressFracEl = $('#ncProgressFrac');
       this.playPauseBtn = $('#ncPlayPauseBtn');
-      this.stopBtn = $('#ncStopBtn');
       this.skipWaitBtn = $('#ncSkipPauseBtn');
       this.waitStatusEl = $('#ncWaitStatus');
       this.politeLiveEl = $('#ncPoliteLive');
@@ -283,10 +282,7 @@
       // Dropdown menu
       const menuBtn = $('#ncColMenuBtn');
       const menu = $('#ncColMenu');
-      const setShellMenuOpen = (open) => {
-        menu.classList.toggle('nc-hidden', !open);
-        menuBtn.setAttribute('aria-expanded', String(open));
-      };
+      const setShellMenuOpen = (open) => this._setMenuOpen(menu, menuBtn, open);
       const closeShellMenu = () => setShellMenuOpen(false);
       menuBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -440,7 +436,6 @@
         this.playPauseBtn.setAttribute('aria-label', isPaused ? 'Resume downloads' : 'Pause downloads');
         this.playPauseBtn.setAttribute('aria-pressed', String(isPaused));
       }
-      if (this.stopBtn) this.stopBtn.setAttribute('aria-label', 'Stop queue');
       if (this.skipWaitBtn) {
         const skipLabel = this.activeWait ? `Skip ${this.activeWait.label}` : 'Skip wait';
         this.skipWaitBtn.disabled = !this.activeWait;
@@ -516,10 +511,11 @@
       if (totalSeconds <= 0) return;
       const label = waitOptions.label || 'wait';
       const messageFn = waitOptions.messageFn || null;
-      const waitState = { kind: waitOptions.kind || 'wait', label, skipped: false };
+      const waitState = { label, skipped: false };
       this.activeWait = waitState;
 
       let remainingMs = totalSeconds * 1000;
+      let lastWaitText = null;
       const renderWait = () => {
         if (!this.waitStatusEl) return;
         const remaining = Math.max(0, Math.ceil(remainingMs / 1000));
@@ -528,7 +524,11 @@
         const msg = messageFn
           ? messageFn(mins, secs)
           : `${label}: ${mins}m ${secs}s remaining...`;
-        this.waitStatusEl.textContent = this.status === 'paused' ? `${msg} (paused)` : msg;
+        const text = this.status === 'paused' ? `${msg} (paused)` : msg;
+        if (text !== lastWaitText) {
+          lastWaitText = text;
+          this.waitStatusEl.textContent = text;
+        }
       };
 
       this.announcePolite(`${label} started.`);
@@ -642,6 +642,7 @@
 
       // History check & optional resume
       let history = null;
+      let tierHistorySet = null;
       let startOverPending = false;
       if (tier !== null) {
         history = await NC.Storage.getCollectionHistory();
@@ -649,8 +650,8 @@
         history[this.gameDomain][this.collectionSlug] ??= {};
         history[this.gameDomain][this.collectionSlug][tier] ??= [];
 
-        const savedTierIds = new Set(history[this.gameDomain][this.collectionSlug][tier]);
-        const resumeCount = mods.filter((m) => savedTierIds.has(m.fileId)).length;
+        tierHistorySet = new Set(history[this.gameDomain][this.collectionSlug][tier]);
+        const resumeCount = mods.filter((m) => tierHistorySet.has(m.fileId)).length;
         if (resumeCount > 0 && !bypassDecisions) {
           const resumeChoice = await this.openResumeDialog(resumeCount, mods.length);
           if (this.destroyed) return;
@@ -670,10 +671,6 @@
       this.skipToIndex = 0;
 
       this.clearFinishSummary();
-      if (this.panelStatusEl) {
-        this.panelStatusEl.textContent = '';
-        this.panelStatusEl.classList.add('nc-hidden');
-      }
       this.controlsEl.classList.add('nc-hidden');
       this.progressAreaEl.classList.remove('nc-hidden');
       this.setQueueStatus('downloading');
@@ -683,14 +680,7 @@
 
       let rateState = await NC.Storage.getRateLimitState();
       const failedMods = [];
-      const buckets = {
-        handedOff: 0,
-        historySkipped: 0,
-        skipToSkipped: 0,
-        failed: 0,
-        halted: 0,
-        ...(options.carriedBuckets || {}),
-      };
+      const buckets = { ...this.emptyBuckets(), ...(options.carriedBuckets || {}) };
       let haltedMod = null;
       let haltedReason = null;
       let notAttemptedMods = [];
@@ -728,7 +718,7 @@
         if (
           tier !== null &&
           !startOverPending &&
-          history[this.gameDomain][this.collectionSlug][tier].includes(mod.fileId)
+          tierHistorySet?.has(mod.fileId)
         ) {
           this.log(`[${label}] Skipped (already downloaded): <a href="${esc(mod.file.url)}" target="_blank">${esc(mod.file.name)}</a>`);
           buckets.historySkipped++;
@@ -826,11 +816,11 @@
           if (history && tier !== null) {
             if (startOverPending) {
               history[this.gameDomain][this.collectionSlug][tier] = [];
+              tierHistorySet?.clear();
               startOverPending = false;
             }
-            history[this.gameDomain][this.collectionSlug][tier] = [
-              ...new Set([...history[this.gameDomain][this.collectionSlug][tier], mod.fileId]),
-            ];
+            tierHistorySet?.add(mod.fileId);
+            history[this.gameDomain][this.collectionSlug][tier] = [...tierHistorySet];
             await NC.Storage.saveCollectionHistory(history);
           }
 
@@ -865,7 +855,6 @@
               'info'
             );
             await this.waitWithControls(liveCfg.rateLimitCooldownSec, {
-              kind: 'cooldown',
               label: 'cooldown',
               messageFn: (m, s) => `Rate-limit cooldown: ${m}m ${s}s remaining...`,
             });
@@ -882,7 +871,6 @@
 
           if (pauseSec > 0 && !this.destroyed && this.status !== 'stopped') {
             await this.waitWithControls(pauseSec, {
-              kind: 'pacing',
               label: 'pacing pause',
               messageFn: (m, s) => `Waiting ${m}m ${s}s before next download...`,
             });
@@ -905,13 +893,6 @@
         remainder = [...failedMods, ...notAttemptedMods];
       }
 
-      const terminalNextActions = {
-        clean: { nextAction: 'Download', focusTarget: 'download-button' },
-        'with-failures': { nextAction: 'Retry failed', focusTarget: 'retry-failed' },
-        stopped: { nextAction: 'Resume remaining', focusTarget: 'resume-remaining' },
-        halted: { nextAction: 'Resume remaining', focusTarget: 'resume-remaining' },
-      };
-
       this.lastBatch = {
         mods: [...fullScopeMods],
         tier,
@@ -923,8 +904,6 @@
         remainder,
         retryMods: terminalKind === 'with-failures' ? [...failedMods] : [],
         terminalKind,
-        nextAction: terminalNextActions[terminalKind].nextAction,
-        focusTarget: terminalNextActions[terminalKind].focusTarget,
       };
 
       if (
@@ -980,15 +959,24 @@
       }
     }
 
-    bucketsCarriedForward(batch, subset) {
-      const buckets = {
+    _setMenuOpen(menu, btn, open) {
+      if (!menu) return;
+      menu.classList.toggle('nc-hidden', !open);
+      btn?.setAttribute('aria-expanded', String(open));
+    }
+
+    emptyBuckets() {
+      return {
         handedOff: 0,
         historySkipped: 0,
         skipToSkipped: 0,
         failed: 0,
         halted: 0,
-        ...(batch?.buckets || {}),
       };
+    }
+
+    bucketsCarriedForward(batch, subset) {
+      const buckets = { ...this.emptyBuckets(), ...(batch?.buckets || {}) };
       if (!batch || !Array.isArray(subset)) return buckets;
       const keyOf = (m) => m?.fileId ?? m?.file?.fileId ?? null;
       const subsetKeys = new Set(subset.map(keyOf).filter((k) => k !== null));
@@ -1150,26 +1138,23 @@
       this.focusElement(this.root?.querySelector('#ncDownloadAllBtn'));
     }
 
-    retryFailedFromSummary() {
+    continueFromSummary(subset, sourceName) {
       const batch = this.lastBatch;
-      if (!batch?.retryMods?.length) return;
-      this.downloadQueue([...batch.retryMods], batch.tier, {
-        source: 'retry-failed',
-        carriedBuckets: this.bucketsCarriedForward(batch, batch.retryMods),
+      if (!subset?.length) return;
+      this.downloadQueue([...subset], batch.tier, {
+        source: sourceName,
+        carriedBuckets: this.bucketsCarriedForward(batch, subset),
         fullScopeMods: [...batch.mods],
         indexOffset: batch.indexOffset || 0,
       });
     }
 
+    retryFailedFromSummary() {
+      this.continueFromSummary(this.lastBatch?.retryMods, 'retry-failed');
+    }
+
     resumeRemainingFromSummary() {
-      const batch = this.lastBatch;
-      if (!batch?.remainder?.length) return;
-      this.downloadQueue([...batch.remainder], batch.tier, {
-        source: 'resume-remaining',
-        carriedBuckets: this.bucketsCarriedForward(batch, batch.remainder),
-        fullScopeMods: [...batch.mods],
-        indexOffset: batch.indexOffset || 0,
-      });
+      this.continueFromSummary(this.lastBatch?.remainder, 'resume-remaining');
     }
 
     renderFinishSummary() {
@@ -1286,17 +1271,14 @@
       };
       const capturedTrigger = resolveTrigger(options.trigger || null);
 
-      let resolveResult;
-      const resultPromise = new Promise((resolve) => {
-        resolveResult = resolve;
-      });
+      const { promise: resultPromise, resolve: resolveResult } = Promise.withResolvers();
 
       const focusableSelector =
         'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+      const isFocusable = (el) =>
+        !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0;
       const getFocusables = () =>
-        Array.from(backdrop.querySelectorAll(focusableSelector)).filter(
-          (el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0
-        );
+        Array.from(backdrop.querySelectorAll(focusableSelector)).filter(isFocusable);
 
       const panelEl = this.root;
       let hadInert = false;
@@ -1336,9 +1318,7 @@
               target = this.root?.querySelector('#ncColMenuBtn') || null;
             }
             if (target && target.isConnected) {
-              try {
-                target.focus({ preventScroll: true });
-              } catch {}
+              this.focusElement(target);
             }
           }
         }
@@ -1348,18 +1328,10 @@
       const onKey = (e) => {
         if (closed) return;
         if (e.key === 'Escape') {
-          if (typeof options.onEscape === 'function' && options.onEscape()) {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            return;
-          }
           const openMenu = backdrop.querySelector('.nc-dropdown__menu:not(.nc-hidden)');
           if (openMenu) {
-            openMenu.classList.add('nc-hidden');
-            const wrap = openMenu.closest('.nc-dropdown');
-            const toggle =
-              wrap?.querySelector('[aria-haspopup]') || wrap?.querySelector('button') || null;
-            toggle?.setAttribute('aria-expanded', 'false');
+            const toggle = menuToggleFor(openMenu);
+            this._setMenuOpen(openMenu, toggle, false);
             toggle?.focus();
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -1369,13 +1341,19 @@
           return;
         }
         if (e.key !== 'Tab') return;
-        const focusables = getFocusables();
-        if (!focusables.length) {
+        const nodes = backdrop.querySelectorAll(focusableSelector);
+        let first = null;
+        let last = null;
+        for (let i = 0; i < nodes.length && !first; i++) {
+          if (isFocusable(nodes[i])) first = nodes[i];
+        }
+        for (let i = nodes.length - 1; i >= 0 && !last; i--) {
+          if (isFocusable(nodes[i])) last = nodes[i];
+        }
+        if (!first || !last) {
           e.preventDefault();
           return;
         }
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
         const active = document.activeElement;
         if (!backdrop.contains(active)) {
           e.preventDefault();
@@ -1398,29 +1376,26 @@
       document.body.appendChild(backdrop);
       setPanelInert(true);
 
+      const focusables = getFocusables();
       let initialFocus = null;
       if (options.initialFocus) {
         const requested =
           typeof options.initialFocus === 'string'
             ? backdrop.querySelector(options.initialFocus)
             : options.initialFocus;
-        if (requested && backdrop.contains(requested) && getFocusables().includes(requested)) {
+        if (requested && backdrop.contains(requested) && focusables.includes(requested)) {
           initialFocus = requested;
         }
       }
       if (!initialFocus && options.destructive) {
         initialFocus =
-          getFocusables().find((el) =>
+          focusables.find((el) =>
             /cancel|close|keep|abort/i.test(`${el.id} ${el.className} ${el.textContent || ''}`)
           ) || null;
       }
-      if (!initialFocus) initialFocus = getFocusables()[0] || null;
+      if (!initialFocus) initialFocus = focusables[0] || null;
       if (initialFocus) {
-        try {
-          initialFocus.focus({ preventScroll: true });
-        } catch {
-          initialFocus.focus();
-        }
+        this.focusElement(initialFocus);
       } else {
         dialogEl.tabIndex = -1;
         dialogEl.focus();
@@ -1506,10 +1481,7 @@
 
       const menuBtn = $('#ncSelMenuBtn');
       const menu = $('#ncSelMenu');
-      const setSelMenuOpen = (open) => {
-        menu.classList.toggle('nc-hidden', !open);
-        menuBtn.setAttribute('aria-expanded', String(open));
-      };
+      const setSelMenuOpen = (open) => this._setMenuOpen(menu, menuBtn, open);
       const closeSelMenu = () => setSelMenuOpen(false);
       const onDocClick = (e) => {
         if (!menu.contains(e.target) && !menuBtn.contains(e.target)) {
@@ -1525,12 +1497,6 @@
         },
         {
           trigger,
-          onEscape: () => {
-            if (menu.classList.contains('nc-hidden')) return false;
-            closeSelMenu();
-            menuBtn.focus();
-            return true;
-          },
         }
       );
 
@@ -1576,7 +1542,6 @@
       const renderRows = () => {
         const listEl = $('#ncSelList');
 
-        // Record focus before the rebuild; restore only when a row checkbox held it.
         const activeEl = document.activeElement;
         let restoreFid = null;
         let restoreIdx = null;
@@ -1692,30 +1657,32 @@
         setSelMenuOpen(menu.classList.contains('nc-hidden'));
       });
 
-      $('#ncSelAll').addEventListener('click', () => {
-        currentView.forEach((m) => selectedIds.add(m.file.fileId));
-        closeSelMenu();
-        renderRows();
-        menuBtn.focus();
-      });
-
-      $('#ncSelNone').addEventListener('click', () => {
-        currentView.forEach((m) => selectedIds.delete(m.file.fileId));
-        closeSelMenu();
-        renderRows();
-        menuBtn.focus();
-      });
-
-      $('#ncSelInvert').addEventListener('click', () => {
-        currentView.forEach((m) => {
-          const fid = m.file.fileId;
-          if (selectedIds.has(fid)) selectedIds.delete(fid);
-          else selectedIds.add(fid);
+      const applyBulkSelection = (mutate) => {
+        const rows = $('#ncSelList').children;
+        currentView.forEach((m, i) => {
+          mutate(m.file.fileId);
+          const checkbox = rows[i]?.querySelector('.nc-row-check');
+          if (checkbox) checkbox.checked = selectedIds.has(m.file.fileId);
         });
         closeSelMenu();
-        renderRows();
+        updateCount();
         menuBtn.focus();
-      });
+      };
+
+      $('#ncSelAll').addEventListener('click', () =>
+        applyBulkSelection((fid) => selectedIds.add(fid))
+      );
+
+      $('#ncSelNone').addEventListener('click', () =>
+        applyBulkSelection((fid) => selectedIds.delete(fid))
+      );
+
+      $('#ncSelInvert').addEventListener('click', () =>
+        applyBulkSelection((fid) => {
+          if (selectedIds.has(fid)) selectedIds.delete(fid);
+          else selectedIds.add(fid);
+        })
+      );
 
       $('#ncSelExport').addEventListener('click', () => {
         closeSelMenu();
