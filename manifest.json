@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "nextended — Essential Toolkit for Nexus Mods",
   "short_name": "nextended",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Modular all-in-one Nexus Mods toolkit: Instant Downloads, Archive File Unlocker, and Collection Batch Downloader with zero overlap.",
   "icons": {
     "16": "icons/icon16.png",
