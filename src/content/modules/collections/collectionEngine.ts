@@ -7,6 +7,30 @@ import { ProgressBarComponent, ProgressBarStatus } from './components/progressBa
 import { LogConsoleComponent, LogType } from './components/logConsole';
 import { CollectionToolbarComponent } from './components/collectionToolbar';
 import { closeAllDialogs } from './components/dialogHost';
+import {
+  BatchBuckets,
+  BatchSource,
+  BatchTerminalRecord,
+  HistoryTier,
+  adjustCarriedBuckets,
+  bucketTotal,
+  emptyBuckets,
+  isCriticalResolutionError,
+  resolveTerminal,
+  shouldAutoClearHistory
+} from './utils/batchState';
+
+export type { BatchSource, HistoryTier, BatchBuckets, BatchTerminalKind, BatchTerminalRecord } from './utils/batchState';
+
+export interface StartBatchOptions {
+  source: BatchSource;
+  historyTier: HistoryTier | null;
+  selectedIds?: Set<number>;
+  carriedBuckets?: BatchBuckets;
+  fullScopeMods?: CollectionModFile[];
+  indexOffset?: number;
+  startOverPending?: boolean;
+}
 
 export class CollectionEngine {
   element: HTMLElement;
@@ -24,6 +48,10 @@ export class CollectionEngine {
   private progressBar!: ProgressBarComponent;
   private console!: LogConsoleComponent;
   private disposedFlag = false;
+  private batchActive = false;
+
+  /** Retained record of the most recent batch (in memory only). */
+  lastBatch: BatchTerminalRecord | null = null;
 
   /** True once the router has torn this engine down; loop and dialog code must stop. */
   get disposed(): boolean {
@@ -87,8 +115,8 @@ export class CollectionEngine {
       this.domainName,
       this.collectionSlug,
       this.mods,
-      (modsToDownload, typeKey) => {
-        this.startBatchDownload(modsToDownload, typeKey);
+      (modsToDownload, options) => {
+        void this.startBatchDownload(modsToDownload, options);
       }
     );
 
@@ -104,40 +132,85 @@ export class CollectionEngine {
     });
   }
 
-  async startBatchDownload(mods: CollectionModFile[], typeKey: 'all' | 'mandatory' | 'optional') {
+  async startBatchDownload(
+    mods: CollectionModFile[],
+    options: StartBatchOptions
+  ): Promise<void> {
+    if (this.batchActive) {
+      this.toolbar?.setStatus('Finish or stop the current batch first');
+      return;
+    }
+    const { source, historyTier } = options;
+    const isContinuation = source === 'resume-remaining' || source === 'retry-failed';
+    const fullScopeMods = options.fullScopeMods ?? mods;
+    const fullScopeCount = fullScopeMods.length;
+    const indexOffset =
+      options.indexOffset ??
+      (mods.length > 0 ? Math.max(0, fullScopeMods.findIndex((m) => m.fileId === mods[0].fileId)) : 0);
+    const buckets: BatchBuckets = options.carriedBuckets
+      ? isContinuation
+        ? adjustCarriedBuckets(options.carriedBuckets)
+        : { ...options.carriedBuckets }
+      : emptyBuckets();
+    const startOverRequested = options.startOverPending ?? false;
+    let startOverPending = startOverRequested;
+
+    this.batchActive = true;
+
     const config = await StorageManager.getConfig();
     const history = await StorageManager.getHistory();
 
+    const destinationLabel =
+      config.downloadMethod === DownloadMethod.VORTEX
+        ? 'Vortex hand-off'
+        : config.externalDownloader.enabled
+          ? `External downloader (${config.externalDownloader.mode})`
+          : 'Browser Download';
+
+    const renderProgress = () => {
+      this.progressBar.setProgress(bucketTotal(buckets));
+    };
+
     this.toolbar.element.style.display = 'none';
     this.progressBar.element.style.display = '';
-    this.progressBar.setModsCount(mods.length);
-    this.progressBar.setProgress(0);
+    this.progressBar.setModsCount(fullScopeCount);
     this.progressBar.setStatus(ProgressBarStatus.DOWNLOADING);
+    renderProgress();
 
     this.console.log(`Starting batch download of ${mods.length} mods...`, LogType.INFO);
 
-    const alreadyDownloaded = history[this.domainName]?.[this.collectionSlug]?.[typeKey] || [];
+    const alreadyDownloaded: number[] =
+      historyTier !== null ? history[this.domainName]?.[this.collectionSlug]?.[historyTier] || [] : [];
     const failedMods: CollectionModFile[] = [];
+    let haltedMod: CollectionModFile | null = null;
+    let haltedReason: string | null = null;
+    let notAttempted: CollectionModFile[] = [];
 
     for (let i = 0; i < mods.length; i++) {
       const mod = mods[i];
-      const indexStr = `${(i + 1).toString().padStart(mods.length.toString().length, '0')}/${mods.length}`;
+      const globalIndex = indexOffset + i;
+      const indexStr = `${(globalIndex + 1).toString().padStart(fullScopeCount.toString().length, '0')}/${fullScopeCount}`;
 
-      if (this.progressBar.status === ProgressBarStatus.STOPPED) {
-        this.console.log('Batch download aborted by user.', LogType.INFO);
+      if (this.disposed || this.progressBar.isStopped()) {
+        if (!this.disposed) {
+          this.console.log('Batch download aborted by user.', LogType.INFO);
+        }
+        notAttempted = mods.slice(i);
         break;
       }
 
-      if (alreadyDownloaded.includes(mod.fileId)) {
+      if (!startOverRequested && historyTier !== null && alreadyDownloaded.includes(mod.fileId)) {
         this.console.log(`[${indexStr}] Already downloaded: ${mod.file.name}`, LogType.INFO);
-        this.progressBar.incrementProgress();
+        buckets.historySkipped++;
+        renderProgress();
         continue;
       }
 
       if (this.progressBar.skipTo) {
-        if (this.progressBar.skipToIndex - 1 > i) {
+        if (this.progressBar.skipToIndex - 1 > globalIndex) {
           this.console.log(`[${indexStr}] Skipping: ${mod.file.name}`);
-          this.progressBar.incrementProgress();
+          buckets.skipToSkipped++;
+          renderProgress();
           continue;
         }
         this.progressBar.skipTo = false;
@@ -145,14 +218,22 @@ export class CollectionEngine {
 
       // Check Rate Limit Rolling Window
       const rateLimitCheck = await RateLimiter.registerDownload();
+      if (this.disposed || this.progressBar.isStopped()) {
+        notAttempted = mods.slice(i);
+        break;
+      }
       if (rateLimitCheck.requiresCooldown) {
         this.console.log(`Reached 200 downloads cap. Waiting 5 minutes to prevent account suspension...`, LogType.INFO);
         let remain = rateLimitCheck.waitTimeSec;
         while (remain > 0) {
-          if (this.progressBar.isStopped()) break;
+          if (this.disposed || this.progressBar.isStopped()) break;
           this.console.log(`Cooldown remaining: ${Math.floor(remain / 60)}m ${remain % 60}s...`);
           await this.delay(1000);
           remain--;
+        }
+        if (this.disposed || this.progressBar.isStopped()) {
+          notAttempted = mods.slice(i);
+          break;
         }
       }
 
@@ -165,9 +246,25 @@ export class CollectionEngine {
         href: mod.file.url
       });
 
+      // Stopped or torn down while resolving: never dispatch this mod.
+      if (this.disposed || this.progressBar.isStopped()) {
+        notAttempted = mods.slice(i);
+        break;
+      }
+
       if (!res.url || res.error) {
         this.console.log(`[${indexStr}] Failed to resolve URL for: ${mod.file.name}`, LogType.ERROR);
+        if (isCriticalResolutionError(res.error)) {
+          buckets.halted++;
+          haltedMod = mod;
+          haltedReason = res.error ?? null;
+          notAttempted = mods.slice(i + 1);
+          renderProgress();
+          break;
+        }
+        buckets.failed++;
         failedMods.push(mod);
+        renderProgress();
       } else {
         if (isNMM || res.url.startsWith('nxm://')) {
           this.console.log(`[${indexStr}] Sent to Vortex: ${mod.file.name}`);
@@ -181,19 +278,29 @@ export class CollectionEngine {
           await this.deliverViaBrowser(res.url, mod.file.name, config, `[${indexStr}]`);
         }
 
-        // Update history
-        history[this.domainName] ??= {};
-        history[this.domainName][this.collectionSlug] ??= { all: [], mandatory: [], optional: [] };
-        history[this.domainName][this.collectionSlug][typeKey] = [
-          ...new Set([...history[this.domainName][this.collectionSlug][typeKey], mod.fileId])
-        ];
-        await StorageManager.setHistory(history);
+        buckets.handedOff++;
+        renderProgress();
+
+        // Update history (tier-sourced runs only). A pending start-over
+        // clears the tier bucket immediately before its first append.
+        if (historyTier !== null) {
+          history[this.domainName] ??= {};
+          history[this.domainName][this.collectionSlug] ??= { all: [], mandatory: [], optional: [] };
+          if (startOverPending) {
+            history[this.domainName][this.collectionSlug][historyTier] = [];
+            startOverPending = false;
+          }
+          history[this.domainName][this.collectionSlug][historyTier] = [
+            ...new Set([...history[this.domainName][this.collectionSlug][historyTier], mod.fileId])
+          ];
+          await StorageManager.setHistory(history);
+        } else if (startOverPending) {
+          startOverPending = false;
+        }
       }
 
-      this.progressBar.incrementProgress();
-
       // Pause calculation between downloads
-      if (i < mods.length - 1 && !this.progressBar.isStopped()) {
+      if (i < mods.length - 1 && !this.disposed && !this.progressBar.isStopped()) {
         const pauseSec = RateLimiter.calculateFilePause(
           mod.file.size,
           config.downloadSpeedMb,
@@ -202,11 +309,11 @@ export class CollectionEngine {
 
         let pauseRemaining = pauseSec;
         while (pauseRemaining > 0) {
-          if (this.progressBar.skipPause || this.progressBar.skipTo || this.progressBar.isStopped()) {
+          if (this.disposed || this.progressBar.skipPause || this.progressBar.skipTo || this.progressBar.isStopped()) {
             this.progressBar.skipPause = false;
             break;
           }
-          if (this.progressBar.status === ProgressBarStatus.PAUSED) {
+          if (this.progressBar.isPaused()) {
             await this.delay(200);
             continue;
           }
@@ -215,6 +322,39 @@ export class CollectionEngine {
         }
       }
     }
+
+    const { terminalKind, remainder, retryMods } = resolveTerminal({
+      haltedMod,
+      failures: failedMods,
+      notAttempted
+    });
+
+    if (
+      fullScopeCount > 0 &&
+      shouldAutoClearHistory({ historyTier, buckets, fullScopeCount })
+    ) {
+      history[this.domainName] ??= {};
+      history[this.domainName][this.collectionSlug] ??= { all: [], mandatory: [], optional: [] };
+      history[this.domainName][this.collectionSlug][historyTier as HistoryTier] = [];
+      await StorageManager.setHistory(history);
+    }
+
+    this.lastBatch = {
+      mods: [...fullScopeMods],
+      historyTier,
+      source,
+      buckets: { ...buckets },
+      failures: [...failedMods],
+      haltedMod,
+      haltedReason,
+      indexOffset,
+      startOverPending,
+      destinationLabel,
+      remainder,
+      retryMods,
+      terminalKind
+    };
+    this.batchActive = false;
 
     this.progressBar.setStatus(ProgressBarStatus.FINISHED);
     this.console.log(

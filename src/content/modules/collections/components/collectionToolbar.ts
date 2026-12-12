@@ -3,13 +3,19 @@ import { StorageManager } from '../../../../common/storage';
 import { SelectModsModalComponent } from './selectModsModal';
 import { FileMatcher } from '../utils/fileMatcher';
 import { UpdateRevisionModalComponent } from './updateRevisionModal';
+import { BatchSource, HistoryTier } from '../utils/batchState';
+
+export type StartDownloadHandler = (
+  mods: CollectionModFile[],
+  options: { source: BatchSource; historyTier: HistoryTier | null }
+) => void;
 
 export class CollectionToolbarComponent {
   element: HTMLElement;
   private domainName: string;
   private collectionSlug: string;
   private mods: { all: CollectionModFile[]; mandatory: CollectionModFile[]; optional: CollectionModFile[] };
-  private onStartDownload: (mods: CollectionModFile[], typeKey: 'all' | 'mandatory' | 'optional') => void;
+  private onStartDownload: StartDownloadHandler;
 
   private allBtn!: HTMLButtonElement;
   private mainCountSpan!: HTMLElement;
@@ -42,7 +48,7 @@ export class CollectionToolbarComponent {
     domainName: string,
     collectionSlug: string,
     mods: { all: CollectionModFile[]; mandatory: CollectionModFile[]; optional: CollectionModFile[] },
-    onStartDownload: (mods: CollectionModFile[], typeKey: 'all' | 'mandatory' | 'optional') => void
+    onStartDownload: StartDownloadHandler
   ) {
     this.domainName = domainName;
     this.collectionSlug = collectionSlug;
@@ -141,23 +147,23 @@ export class CollectionToolbarComponent {
     this.menuBtn.parentElement?.addEventListener('focusout', this.onMenuFocusOut);
 
     this.allBtn.addEventListener('click', () => {
-      this.onStartDownload(this.mods.all, 'all');
+      this.onStartDownload(this.mods.all, { source: 'all', historyTier: 'all' });
     });
 
     this.element.querySelector('#btnMandatory')?.addEventListener('click', () => {
       this.setMenuOpen(false);
-      this.onStartDownload(this.mods.mandatory, 'mandatory');
+      this.onStartDownload(this.mods.mandatory, { source: 'mandatory', historyTier: 'mandatory' });
     });
 
     this.element.querySelector('#btnOptional')?.addEventListener('click', () => {
       this.setMenuOpen(false);
-      this.onStartDownload(this.mods.optional, 'optional');
+      this.onStartDownload(this.mods.optional, { source: 'optional', historyTier: 'optional' });
     });
 
     this.element.querySelector('#btnSelectModal')?.addEventListener('click', () => {
       this.setMenuOpen(false);
       const modal = new SelectModsModalComponent(this.mods.all, (selected) => {
-        this.onStartDownload(selected, 'all');
+        this.onStartDownload(selected, { source: 'select', historyTier: null });
       });
       modal.open(this.menuBtn);
     });
@@ -169,7 +175,7 @@ export class CollectionToolbarComponent {
         this.collectionSlug,
         this.mods.all,
         (modsToDownload) => {
-          this.onStartDownload(modsToDownload, 'all');
+          this.onStartDownload(modsToDownload, { source: 'revision', historyTier: null });
         }
       );
       modal.open(this.menuBtn);

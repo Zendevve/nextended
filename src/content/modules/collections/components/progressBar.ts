@@ -2,7 +2,8 @@ export enum ProgressBarStatus {
   DOWNLOADING = 0,
   PAUSED = 1,
   FINISHED = 2,
-  STOPPED = 3
+  STOPPED = 3,
+  HALTED = 4
 }
 
 export class ProgressBarComponent {
@@ -18,6 +19,16 @@ export class ProgressBarComponent {
    *  own assignments narrow the field's flow type and hide the UI-set STOPPED value.) */
   isStopped(): boolean {
     return this.status === ProgressBarStatus.STOPPED;
+  }
+
+  /** True when a critical blocker halted the run; accessor for the same narrowing reason as isStopped(). */
+  isHalted(): boolean {
+    return this.status === ProgressBarStatus.HALTED;
+  }
+
+  /** True while the user paused the run; accessor for the same narrowing reason as isStopped(). */
+  isPaused(): boolean {
+    return this.status === ProgressBarStatus.PAUSED;
   }
 
   private progressBarFill!: HTMLElement;
@@ -124,7 +135,8 @@ export class ProgressBarComponent {
       [ProgressBarStatus.DOWNLOADING]: 'Downloading...',
       [ProgressBarStatus.PAUSED]: 'Paused',
       [ProgressBarStatus.FINISHED]: 'Finished',
-      [ProgressBarStatus.STOPPED]: 'Stopped'
+      [ProgressBarStatus.STOPPED]: 'Stopped',
+      [ProgressBarStatus.HALTED]: 'Halted'
     };
     this.progressBarTextCenter.innerHTML = statusLabels[status];
     this.playPauseBtn.innerHTML = status === ProgressBarStatus.PAUSED ? '▶️' : '⏸️';
