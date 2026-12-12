@@ -48,9 +48,21 @@
   --nc-surface-hover-strong: #3f3f46;
   --nc-surface-ghost-hover: #1f1f24;
   --nc-surface-banner: #111113;
-    --nc-danger-bright: #ef4444;
+  --nc-danger-border-hover: #991b1b;
+  --nc-danger-bright: #ef4444;
   --nc-text-disabled: #71717a;
   --nc-progress-fill: #71717a;
+  --nc-text-lg: 15px;
+  --nc-text-xl: 16px;
+  --nc-weight-medium: 500;
+  --nc-weight-semibold: 600;
+  --nc-weight-bold: 700;
+  --nc-leading-none: 1;
+  --nc-leading-tight: 1.35;
+  --nc-leading-snug: 1.45;
+  --nc-leading-normal: 1.5;
+  --nc-leading-relaxed: 1.55;
+  --nc-leading-loose: 1.6;
 }
 
 * {
@@ -95,7 +107,7 @@ body {
 
 .brand__name {
   font-size: var(--nc-text-md);
-  font-weight: 700;
+  font-weight: var(--nc-weight-bold);
   letter-spacing: 0.02em;
   color: var(--nc-text-strong);
 }
@@ -119,7 +131,7 @@ body {
   color: var(--nc-text-disabled);
   padding: 9px;
   font-size: var(--nc-text-sm);
-  font-weight: 600;
+  font-weight: var(--nc-weight-semibold);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   cursor: pointer;
@@ -166,14 +178,14 @@ body {
 
 .card__title {
   font-size: var(--nc-text-base);
-  font-weight: 600;
+  font-weight: var(--nc-weight-semibold);
   color: var(--nc-text-strong);
 }
 
 .card__desc {
   margin-top: 2px;
   font-size: var(--nc-text-xs);
-  line-height: 1.35;
+  line-height: var(--nc-leading-tight);
   color: var(--nc-text-muted);
 }
 
@@ -306,7 +318,7 @@ body {
 
 .group__title {
   font-size: var(--nc-text-xs);
-  font-weight: 700;
+  font-weight: var(--nc-weight-bold);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--nc-text-muted);
@@ -337,7 +349,7 @@ body {
   border-radius: var(--nc-radius-sm);
   padding: 7px 6px;
   font-size: var(--nc-text-xs);
-  font-weight: 600;
+  font-weight: var(--nc-weight-semibold);
   cursor: pointer;
 }
 
