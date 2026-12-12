@@ -298,7 +298,7 @@ body {
   position: relative;
   display: inline-block;
   width: 36px;
-  height: 20px;
+  height: 24px;
   flex-shrink: 0;
   cursor: pointer;
 }
@@ -311,7 +311,7 @@ body {
 
 .switch__track {
   position: absolute;
-  inset: 0;
+  inset: 2px 0;
   background: var(--nc-surface-hover);
   border-radius: var(--nc-radius-full);
   transition: background 0.16s ease;
