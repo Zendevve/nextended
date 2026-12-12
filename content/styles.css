@@ -809,3 +809,86 @@
   color: #71717a;
   font-size: 12px;
 }
+
+/* Batch review, decision dialogs, and finish summary */
+.nc-col-panel-status {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #e4e4e7;
+}
+
+.nc-col-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: #111114;
+  border: 1px solid #27272a;
+  border-radius: 6px;
+}
+
+.nc-col-summary__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #fafafa;
+}
+
+.nc-col-summary__list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #d4d4d8;
+}
+
+.nc-col-summary__names {
+  margin: 2px 0 0;
+  padding-left: 16px;
+}
+
+.nc-col-summary__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nc-modal--decision {
+  max-width: 520px;
+}
+
+.nc-review-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.nc-review-list dt {
+  color: #a1a1aa;
+}
+
+.nc-review-list dd {
+  margin: 0;
+  color: #fafafa;
+}
+
+.nc-decision-text {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #e4e4e7;
+}
+
+.nc-decision-options {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #d4d4d8;
+}
+
+.nc-decision-options li + li {
+  margin-top: 6px;
+}

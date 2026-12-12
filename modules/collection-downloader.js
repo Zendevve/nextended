@@ -197,6 +197,8 @@
           </div>
         </div>
 
+        <p class="nc-col-panel-status nc-hidden" id="ncColPanelStatus"></p>
+
         <div class="nc-col-progress nc-hidden" id="ncColProgressArea">
           <div class="nc-progress-row">
             <div class="nc-progress-bar">
@@ -232,6 +234,8 @@
           </div>
         </div>
 
+        <div class="nc-col-summary nc-hidden" id="ncColSummary"></div>
+
         <div class="nc-col-logs">
           <button type="button" class="nc-logs-toggle" id="ncToggleLogsBtn">
             ${cfg.autoExpandLogs ? 'Hide Logs' : 'Show Logs'}
@@ -255,6 +259,8 @@
       this.playPauseBtn = $('#ncPlayPauseBtn');
       this.logsBoxEl = $('#ncLogsBox');
       this.toggleLogsBtn = $('#ncToggleLogsBtn');
+      this.panelStatusEl = $('#ncColPanelStatus');
+      this.summaryEl = $('#ncColSummary');
 
       // Method radios
       this.root.querySelectorAll('input[name="ncColMethod"]').forEach((radio) => {
@@ -295,14 +301,14 @@
       this.docKeyHandlers.push(onShellMenuKey);
 
       // Action buttons
-      $('#ncDownloadAllBtn').addEventListener('click', () => this.downloadQueue(this.mods.all, 'all'));
+      $('#ncDownloadAllBtn').addEventListener('click', () => this.downloadQueue(this.mods.all, 'all', { source: 'all' }));
       $('#ncDlMandatoryBtn').addEventListener('click', () => {
         closeShellMenu();
-        this.downloadQueue(this.mods.mandatory, 'mandatory');
+        this.downloadQueue(this.mods.mandatory, 'mandatory', { source: 'mandatory' });
       });
       $('#ncDlOptionalBtn').addEventListener('click', () => {
         closeShellMenu();
-        this.downloadQueue(this.mods.optional, 'optional');
+        this.downloadQueue(this.mods.optional, 'optional', { source: 'optional' });
       });
       $('#ncSelectModsBtn').addEventListener('click', (e) => {
         const itemTrigger = e.currentTarget;
@@ -316,6 +322,8 @@
       });
       $('#ncClearColHistoryBtn').addEventListener('click', async () => {
         closeShellMenu();
+        const clearChoice = await this.openClearHistoryDialog();
+        if (clearChoice !== 'clear') return;
         const history = await NC.Storage.getCollectionHistory();
         if (history[this.gameDomain]?.[this.collectionSlug]) {
           delete history[this.gameDomain][this.collectionSlug];
@@ -500,7 +508,7 @@
       });
     }
 
-    async downloadQueue(mods, tier = null) {
+    async downloadQueue(mods, tier = null, options = {}) {
       if (
         this._batchActive ||
         this.openModals.size > 0 ||
@@ -512,20 +520,58 @@
       }
       this._batchActive = true;
       try {
-        await this._runDownloadQueue(mods, tier);
+        await this._runDownloadQueue(mods, tier, options);
       } finally {
         this._batchActive = false;
       }
     }
 
-    async _runDownloadQueue(mods, tier = null) {
+    async _runDownloadQueue(mods, tier = null, options = {}) {
       if (!mods || !mods.length) {
-        NC.Logger.toast('No mods selected to download.', 'info');
+        if (this.panelStatusEl) {
+          this.panelStatusEl.textContent = 'No mods selected to download. Nothing was started.';
+          this.panelStatusEl.classList.remove('nc-hidden');
+        } else {
+          NC.Logger.toast('No mods selected to download.', 'info');
+        }
         return;
       }
 
       const cfg = getCfg().collectionDownloader;
       const isNMM = cfg.downloadMethod === 'vortex';
+      const source = options.source || tier || 'select';
+      const bypassDecisions = source === 'resume-remaining' || source === 'retry-failed';
+      const fullScopeMods =
+        Array.isArray(options.fullScopeMods) && options.fullScopeMods.length ? options.fullScopeMods : mods;
+
+      if (!bypassDecisions) {
+        const scopeLabels = {
+          all: 'All mods in this collection',
+          mandatory: 'Mandatory mods only',
+          optional: 'Optional mods only',
+          select: 'Selected mods',
+          revision: 'Updated and added mods from the revision update',
+        };
+        const totalSizeKB = mods.reduce((acc, m) => acc + (Number(m.file.size) || 0), 0);
+        const reviewChoice = await this.openReviewDialog({
+          scopeLabel: scopeLabels[source] || 'Selected mods',
+          modCount: mods.length,
+          totalSizeLabel: NC.DOM.formatSizeKB(totalSizeKB),
+          destinationLabel: isNMM ? 'Mod Manager (Vortex / MO2)' : 'Browser Direct',
+        });
+        if (this.destroyed) return;
+        if (reviewChoice !== 'start') {
+          if (source === 'select') {
+            this.openSelectModsModal(
+              this.root?.querySelector('#ncColMenuBtn') || null,
+              options.selectedIds || null
+            );
+          } else {
+            this.focusElement(this.root?.querySelector('#ncDownloadAllBtn'));
+          }
+          return;
+        }
+      }
 
       // History check & optional resume
       let history = null;
@@ -538,12 +584,14 @@
 
         const savedTierIds = new Set(history[this.gameDomain][this.collectionSlug][tier]);
         const resumeCount = mods.filter((m) => savedTierIds.has(m.fileId)).length;
-        if (resumeCount > 0) {
-          const skipExisting = window.confirm(
-            `NexusCore: You already downloaded ${resumeCount} of ${mods.length} mods in this tier.\n\nOK = Skip already downloaded mods\nCancel = Reset history and re-download all`
-          );
-          if (!skipExisting) {
+        if (resumeCount > 0 && !bypassDecisions) {
+          const resumeChoice = await this.openResumeDialog(resumeCount, mods.length);
+          if (this.destroyed) return;
+          if (resumeChoice === 'start-over') {
             startOverPending = true;
+          } else if (resumeChoice !== 'skip') {
+            this.focusElement(this.root?.querySelector('#ncDownloadAllBtn'));
+            return;
           }
         }
       }
@@ -554,10 +602,16 @@
       this.skipTo = false;
       this.skipToIndex = 0;
 
+      this.clearFinishSummary();
+      if (this.panelStatusEl) {
+        this.panelStatusEl.textContent = '';
+        this.panelStatusEl.classList.add('nc-hidden');
+      }
       this.controlsEl.classList.add('nc-hidden');
       this.progressAreaEl.classList.remove('nc-hidden');
       this.setQueueStatus('downloading');
       this.updateProgressUI();
+      this.focusElement(this.playPauseBtn);
       this.log(`Started batch download (${mods.length} mods · ${isNMM ? 'Mod Manager' : 'Browser Direct'}).`, 'info');
 
       let rateState = await NC.Storage.getRateLimitState();
@@ -568,11 +622,14 @@
         skipToSkipped: 0,
         failed: 0,
         halted: 0,
+        ...(options.carriedBuckets || {}),
       };
       let haltedMod = null;
       let haltedReason = null;
       let notAttemptedMods = [];
       let forceStop = false;
+      let collectOnly = false;
+      let exceptionStop = false;
       const esc = NC.DOM.escapeHtml;
 
       for (let index = 0; index < mods.length; index++) {
@@ -665,6 +722,14 @@
           } else {
             failedMods.push(mod);
             buckets.failed++;
+            if (!collectOnly) {
+              const failureChoice = await this.openFailureDialog(mod);
+              if (failureChoice === 'continue') {
+                collectOnly = true;
+              } else {
+                exceptionStop = true;
+              }
+            }
           }
         } else {
           const sizeLabel = NC.DOM.formatSizeKB(mod.file.size);
@@ -714,6 +779,12 @@
           notAttemptedMods = mods.slice(index + 1);
           NC.Logger.playErrorTone();
           this.log('Queue halted due to a critical server/auth error.', 'error');
+          break;
+        }
+
+        if (exceptionStop) {
+          notAttemptedMods = mods.slice(index + 1);
+          this.log('Batch stopped after a failed download.', 'info');
           break;
         }
 
@@ -773,13 +844,13 @@
       };
 
       this.lastBatch = {
-        mods: [...mods],
+        mods: [...fullScopeMods],
         tier,
         buckets: { ...buckets },
         failures: [...failedMods],
         haltedMod: haltedMod || null,
         haltedReason: haltedReason || null,
-        indexOffset: 0,
+        indexOffset: Number(options.indexOffset) || 0,
         remainder,
         retryMods: terminalKind === 'with-failures' ? [...failedMods] : [],
         terminalKind,
@@ -790,7 +861,7 @@
       if (
         history &&
         tier !== null &&
-        buckets.handedOff + buckets.historySkipped === this.totalCount &&
+        buckets.handedOff + buckets.historySkipped === fullScopeMods.length &&
         buckets.failed === 0 &&
         buckets.halted === 0 &&
         buckets.skipToSkipped === 0
@@ -810,8 +881,292 @@
         this.setQueueStatus('finished');
         this.progressAreaEl.classList.add('nc-hidden');
         this.controlsEl.classList.remove('nc-hidden');
-        this.log('Batch download finished.', 'info');
+        this.renderFinishSummary();
+        this.log(
+          terminalKind === 'halted'
+            ? 'Batch halted.'
+            : terminalKind === 'stopped'
+              ? 'Batch stopped.'
+              : 'Batch download finished.',
+          'info'
+        );
       }
+    }
+
+    focusElement(el) {
+      if (!el) return;
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        try { el.focus(); } catch {}
+      }
+    }
+
+    bucketsCarriedForward(batch, subset) {
+      const buckets = {
+        handedOff: 0,
+        historySkipped: 0,
+        skipToSkipped: 0,
+        failed: 0,
+        halted: 0,
+        ...(batch?.buckets || {}),
+      };
+      if (!batch || !Array.isArray(subset)) return buckets;
+      const keyOf = (m) => m?.fileId ?? m?.file?.fileId ?? null;
+      const subsetKeys = new Set(subset.map(keyOf).filter((k) => k !== null));
+      const inSubset = (m) => subset.includes(m) || (keyOf(m) !== null && subsetKeys.has(keyOf(m)));
+      (batch.failures || []).forEach((m) => {
+        if (inSubset(m)) buckets.failed = Math.max(0, buckets.failed - 1);
+      });
+      if (batch.haltedMod && inSubset(batch.haltedMod)) {
+        buckets.halted = Math.max(0, buckets.halted - 1);
+      }
+      return buckets;
+    }
+
+    openReviewDialog({ scopeLabel, modCount, totalSizeLabel, destinationLabel }) {
+      const esc = NC.DOM.escapeHtml;
+      const backdrop = document.createElement('div');
+      backdrop.className = 'nc-modal-backdrop';
+      backdrop.setAttribute('data-nc-ui', 'collection-modal');
+      backdrop.innerHTML = `
+        <div class="nc-modal nc-modal--decision">
+          <div class="nc-modal__header">
+            <h3 id="ncReviewTitle">Review download</h3>
+            <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncReviewCloseX" aria-label="Close review dialog">×</button>
+          </div>
+          <div class="nc-modal__body">
+            <dl class="nc-review-list">
+              <dt>Scope</dt><dd>${esc(scopeLabel)}</dd>
+              <dt>Mods</dt><dd>${esc(modCount)}</dd>
+              <dt>Total size</dt><dd>${esc(totalSizeLabel)}</dd>
+              <dt>Destination</dt><dd>${esc(destinationLabel)}</dd>
+            </dl>
+          </div>
+          <div class="nc-modal__footer">
+            <span class="nc-hint">Downloads start only after you confirm.</span>
+            <div class="nc-modal__footer-btns">
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncReviewCancel">Cancel</button>
+              <button type="button" class="nc-btn nc-btn--primary" id="ncReviewStart">${modCount === 1 ? 'Start download of 1 mod' : `Start download of ${esc(modCount)} mods`}</button>
+            </div>
+          </div>
+        </div>
+      `;
+      const $ = (s) => backdrop.querySelector(s);
+      const close = this.registerModal(backdrop, null, { abortValue: 'abort', initialFocus: '#ncReviewStart' });
+      $('#ncReviewCloseX').addEventListener('click', () => close());
+      $('#ncReviewCancel').addEventListener('click', () => close());
+      $('#ncReviewStart').addEventListener('click', () => close('start'));
+      return close.promise;
+    }
+
+    openResumeDialog(resumeCount, totalCount) {
+      const esc = NC.DOM.escapeHtml;
+      const backdrop = document.createElement('div');
+      backdrop.className = 'nc-modal-backdrop';
+      backdrop.setAttribute('data-nc-ui', 'collection-modal');
+      backdrop.innerHTML = `
+        <div class="nc-modal nc-modal--decision">
+          <div class="nc-modal__header">
+            <h3 id="ncResumeTitle">Resume this tier?</h3>
+            <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncResumeCloseX" aria-label="Close resume dialog">×</button>
+          </div>
+          <div class="nc-modal__body">
+            <p class="nc-decision-text">${esc(resumeCount)} of ${esc(totalCount)} mods in this tier are already in your saved progress.</p>
+            <ul class="nc-decision-options">
+              <li><strong>Skip ${esc(resumeCount)} already-downloaded mods</strong> — they will not be downloaded again in this batch.</li>
+              <li><strong>Start over</strong> — saved progress for this tier is cleared at the first successful hand-off, and all ${esc(totalCount)} mods are downloaded again.</li>
+            </ul>
+          </div>
+          <div class="nc-modal__footer">
+            <span class="nc-hint">Choose how to handle the already-downloaded mods.</span>
+            <div class="nc-modal__footer-btns">
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncResumeStartOver">Start over — re-download all ${esc(totalCount)} mods</button>
+              <button type="button" class="nc-btn nc-btn--primary" id="ncResumeSkip">Skip ${esc(resumeCount)} already-downloaded mods</button>
+            </div>
+          </div>
+        </div>
+      `;
+      const $ = (s) => backdrop.querySelector(s);
+      const close = this.registerModal(backdrop, null, { abortValue: 'abort', initialFocus: '#ncResumeSkip' });
+      $('#ncResumeCloseX').addEventListener('click', () => close());
+      $('#ncResumeStartOver').addEventListener('click', () => close('start-over'));
+      $('#ncResumeSkip').addEventListener('click', () => close('skip'));
+      return close.promise;
+    }
+
+    openFailureDialog(mod) {
+      const esc = NC.DOM.escapeHtml;
+      const modName = mod?.file?.mod?.name || mod?.file?.name || 'Unknown mod';
+      const fileName = mod?.file?.name || modName;
+      const backdrop = document.createElement('div');
+      backdrop.className = 'nc-modal-backdrop';
+      backdrop.setAttribute('data-nc-ui', 'collection-modal');
+      backdrop.innerHTML = `
+        <div class="nc-modal nc-modal--decision">
+          <div class="nc-modal__header">
+            <h3 id="ncFailTitle">A mod failed to download</h3>
+            <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncFailCloseX" aria-label="Close failure dialog">×</button>
+          </div>
+          <div class="nc-modal__body">
+            <p class="nc-decision-text"><strong>${esc(modName)}</strong> could not be downloaded.</p>
+            <p class="nc-decision-text nc-hint">File: ${esc(fileName)}</p>
+            <p class="nc-decision-text">Continue collecting the rest of this batch, or stop the batch here. If you continue, later failures in this batch are collected and named in the finish summary instead of opening this dialog again.</p>
+          </div>
+          <div class="nc-modal__footer">
+            <span class="nc-hint">The failed mod stays in the failed list either way.</span>
+            <div class="nc-modal__footer-btns">
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncFailStopBtn">Stop batch</button>
+              <button type="button" class="nc-btn nc-btn--primary" id="ncFailContinueBtn">Continue collecting the rest</button>
+            </div>
+          </div>
+        </div>
+      `;
+      const $ = (s) => backdrop.querySelector(s);
+      const close = this.registerModal(backdrop, null, { abortValue: 'abort', initialFocus: '#ncFailContinueBtn' });
+      $('#ncFailCloseX').addEventListener('click', () => close());
+      $('#ncFailStopBtn').addEventListener('click', () => close('stop'));
+      $('#ncFailContinueBtn').addEventListener('click', () => close('continue'));
+      return close.promise;
+    }
+
+    openClearHistoryDialog() {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'nc-modal-backdrop';
+      backdrop.setAttribute('data-nc-ui', 'collection-modal');
+      backdrop.innerHTML = `
+        <div class="nc-modal nc-modal--decision">
+          <div class="nc-modal__header">
+            <h3 id="ncClearTitle">Clear saved progress?</h3>
+            <button type="button" class="nc-btn nc-btn--ghost nc-btn--icon" id="ncClearCloseX" aria-label="Close clear saved progress dialog">×</button>
+          </div>
+          <div class="nc-modal__body">
+            <p class="nc-decision-text">This forgets your saved downloaded history for this collection. Mods you already downloaded may be downloaded again the next time you start a tier. This cannot be undone.</p>
+          </div>
+          <div class="nc-modal__footer">
+            <span class="nc-hint">Saved progress for this collection only.</span>
+            <div class="nc-modal__footer-btns">
+              <button type="button" class="nc-btn nc-btn--ghost" id="ncClearKeepBtn">Keep saved progress</button>
+              <button type="button" class="nc-btn nc-btn--danger" id="ncClearConfirmBtn">Clear saved progress</button>
+            </div>
+          </div>
+        </div>
+      `;
+      const $ = (s) => backdrop.querySelector(s);
+      const close = this.registerModal(backdrop, null, { abortValue: 'keep', destructive: true, initialFocus: '#ncClearKeepBtn' });
+      $('#ncClearCloseX').addEventListener('click', () => close());
+      $('#ncClearKeepBtn').addEventListener('click', () => close('keep'));
+      $('#ncClearConfirmBtn').addEventListener('click', () => close('clear'));
+      return close.promise;
+    }
+
+    clearFinishSummary() {
+      if (!this.summaryEl) return;
+      this.summaryEl.innerHTML = '';
+      this.summaryEl.classList.add('nc-hidden');
+    }
+
+    dismissFinishSummary() {
+      this.clearFinishSummary();
+      this.setQueueStatus('idle');
+      this.focusElement(this.root?.querySelector('#ncDownloadAllBtn'));
+    }
+
+    retryFailedFromSummary() {
+      const batch = this.lastBatch;
+      if (!batch?.retryMods?.length) return;
+      this.downloadQueue([...batch.retryMods], batch.tier, {
+        source: 'retry-failed',
+        carriedBuckets: this.bucketsCarriedForward(batch, batch.retryMods),
+        fullScopeMods: [...batch.mods],
+        indexOffset: batch.indexOffset || 0,
+      });
+    }
+
+    resumeRemainingFromSummary() {
+      const batch = this.lastBatch;
+      if (!batch?.remainder?.length) return;
+      this.downloadQueue([...batch.remainder], batch.tier, {
+        source: 'resume-remaining',
+        carriedBuckets: this.bucketsCarriedForward(batch, batch.remainder),
+        fullScopeMods: [...batch.mods],
+        indexOffset: batch.indexOffset || 0,
+      });
+    }
+
+    renderFinishSummary() {
+      const batch = this.lastBatch;
+      if (!batch || !this.summaryEl) return;
+      const esc = NC.DOM.escapeHtml;
+      const isNMM = getCfg().collectionDownloader.downloadMethod === 'vortex';
+      const destinationLabel = isNMM ? 'Mod Manager (Vortex / MO2)' : 'Browser Direct';
+      const buckets = batch.buckets || {};
+      const titles = {
+        clean: 'Batch finished',
+        'with-failures': 'Batch finished with failures',
+        stopped: 'Batch stopped',
+        halted: 'Batch halted',
+      };
+      const lines = [];
+      lines.push(`<li>Handed off to ${esc(destinationLabel)}: <strong>${esc(buckets.handedOff || 0)}</strong></li>`);
+      lines.push(`<li>Skipped (already downloaded): <strong>${esc(buckets.historySkipped || 0)}</strong></li>`);
+      lines.push(`<li>Skipped (Skip To): <strong>${esc(buckets.skipToSkipped || 0)}</strong></li>`);
+      if (batch.failures?.length) {
+        const names = batch.failures
+          .map((m) => `<li>${esc(m?.file?.mod?.name || m?.file?.name || 'Unknown mod')}</li>`)
+          .join('');
+        lines.push(`<li>Failed: <strong>${esc(batch.failures.length)}</strong><ul class="nc-col-summary__names">${names}</ul></li>`);
+      } else {
+        lines.push(`<li>Failed: <strong>0</strong></li>`);
+      }
+      if (batch.haltedMod) {
+        const haltedName = esc(batch.haltedMod?.file?.mod?.name || batch.haltedMod?.file?.name || 'Unknown mod');
+        const haltCauses = {
+          'not-logged-in': 'you are not logged in to Nexus Mods. Log in, then resume remaining.',
+          suspended: 'Nexus Mods temporarily suspended requests. Wait for the suspension to clear, then resume remaining.',
+          cloudflare: 'Nexus Mods rate-limited the download (Cloudflare check). Open the mod page to clear verification, then resume remaining.',
+        };
+        const cause =
+          haltCauses[batch.haltedReason] ||
+          (batch.haltedReason ? `Reason: ${esc(batch.haltedReason)}. Resume remaining to try this mod again.` : 'Resume remaining to try this mod again.');
+        lines.push(`<li>Halted at <strong>${haltedName}</strong>: ${cause}</li>`);
+      }
+      const remainingCount =
+        batch.terminalKind === 'with-failures' ? batch.retryMods?.length || 0 : batch.remainder?.length || 0;
+      if (remainingCount > 0) {
+        lines.push(
+          `<li>Remaining: <strong>${esc(remainingCount)}</strong> ${
+            batch.terminalKind === 'with-failures' ? 'failed mod(s) ready to retry.' : 'mod(s) not yet handed off.'
+          }</li>`
+        );
+      }
+      const isClean = batch.terminalKind === 'clean';
+      const primaryLabel =
+        batch.terminalKind === 'with-failures'
+          ? `Retry failed (${esc(batch.retryMods.length)})`
+          : isClean
+            ? 'Dismiss'
+            : `Resume remaining (${esc(batch.remainder.length)})`;
+      this.summaryEl.innerHTML = `
+        <div class="nc-col-summary__title">${esc(titles[batch.terminalKind] || 'Batch finished')}</div>
+        <ul class="nc-col-summary__list">${lines.join('')}</ul>
+        <div class="nc-col-summary__actions">
+          <button type="button" class="nc-btn nc-btn--primary" id="ncSummaryActionBtn">${primaryLabel}</button>
+          ${isClean ? '' : '<button type="button" class="nc-btn nc-btn--ghost" id="ncSummaryDismissBtn">Dismiss</button>'}
+        </div>
+      `;
+      const actionBtn = this.summaryEl.querySelector('#ncSummaryActionBtn');
+      const dismissBtn = this.summaryEl.querySelector('#ncSummaryDismissBtn');
+      dismissBtn?.addEventListener('click', () => this.dismissFinishSummary());
+      if (batch.terminalKind === 'with-failures') {
+        actionBtn?.addEventListener('click', () => this.retryFailedFromSummary());
+      } else if (batch.terminalKind === 'stopped' || batch.terminalKind === 'halted') {
+        actionBtn?.addEventListener('click', () => this.resumeRemainingFromSummary());
+      } else {
+        actionBtn?.addEventListener('click', () => this.dismissFinishSummary());
+      }
+      this.summaryEl.classList.remove('nc-hidden');
+      this.focusElement(actionBtn);
     }
 
     registerModal(backdrop, cleanupExtra = null, options = {}) {
@@ -995,7 +1350,7 @@
       return close;
     }
 
-    openSelectModsModal(trigger = null) {
+    openSelectModsModal(trigger = null, initialSelectedIds = null) {
       const esc = NC.DOM.escapeHtml;
       const backdrop = document.createElement('div');
       backdrop.className = 'nc-modal-backdrop';
@@ -1066,7 +1421,7 @@
       `;
 
       const $ = (s) => backdrop.querySelector(s);
-      const selectedIds = new Set();
+      const selectedIds = new Set(initialSelectedIds || []);
       let currentView = [...this.mods.all];
       let lastClickedIdx = null;
       let pendingRange = false;
@@ -1374,7 +1729,7 @@
           return;
         }
         close(chosen);
-        this.downloadQueue(chosen, null);
+        this.downloadQueue(chosen, null, { source: 'select', selectedIds: new Set(selectedIds) });
       });
 
       applyFilterAndSort();
@@ -1415,7 +1770,7 @@
       $('#ncUpdStart').addEventListener('click', () => {
         if (!modsToDownload.length) return;
         close(modsToDownload);
-        this.downloadQueue(modsToDownload, null);
+        this.downloadQueue(modsToDownload, null, { source: 'revision' });
       });
 
       let diffSeq = 0;
