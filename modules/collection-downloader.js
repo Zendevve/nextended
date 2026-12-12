@@ -1696,12 +1696,14 @@
         currentView.forEach((m) => selectedIds.add(m.file.fileId));
         closeSelMenu();
         renderRows();
+        menuBtn.focus();
       });
 
       $('#ncSelNone').addEventListener('click', () => {
         currentView.forEach((m) => selectedIds.delete(m.file.fileId));
         closeSelMenu();
         renderRows();
+        menuBtn.focus();
       });
 
       $('#ncSelInvert').addEventListener('click', () => {
@@ -1712,6 +1714,7 @@
         });
         closeSelMenu();
         renderRows();
+        menuBtn.focus();
       });
 
       $('#ncSelExport').addEventListener('click', () => {
