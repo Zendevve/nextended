@@ -11,7 +11,7 @@
   }
 
   function formatPrefix(scope) {
-    return scope ? `[NexusCore:${scope}]` : '[NexusCore]';
+    return scope ? `[nextended:${scope}]` : '[nextended]';
   }
 
   function ensureToastContainer() {

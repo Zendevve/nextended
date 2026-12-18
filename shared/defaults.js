@@ -3,7 +3,7 @@
 
   const NC = (root.NexusCore = root.NexusCore || {});
 
-  NC.VERSION = '1.0.0';
+  NC.VERSION = globalThis.chrome?.runtime?.getManifest?.()?.version || '1.1.0';
 
   NC.STORAGE_KEYS = {
     CONFIG: 'nc_config_v1',

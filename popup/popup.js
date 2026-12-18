@@ -94,19 +94,58 @@
   }
 
   async function init() {
+    const versionFooter = document.getElementById('versionFooter');
+    if (versionFooter) versionFooter.textContent = `v${NC.VERSION} · Clean-Room MV3`;
     let cfg = await NC.Storage.loadConfig();
     renderConfig(cfg);
     detectActiveTabStatus();
 
-    // Tabs
+    // View toggles (native buttons with pressed state, not a tablist widget)
     document.querySelectorAll('.tab').forEach((btn) => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.tab').forEach((b) => b.classList.remove('tab--active'));
-        btn.classList.add('tab--active');
+        document.querySelectorAll('.tab').forEach((b) => {
+          const isActive = b === btn;
+          b.classList.toggle('tab--active', isActive);
+          b.setAttribute('aria-pressed', String(isActive));
+        });
         const target = btn.dataset.tab;
         document.getElementById('tab-modules').classList.toggle('panel--hidden', target !== 'modules');
         document.getElementById('tab-settings').classList.toggle('panel--hidden', target !== 'settings');
       });
+    });
+
+    // Two-step confirmation for destructive settings actions: the first
+    // activation arms (relabel + announce), the second performs. Escape or
+    // activating any other control disarms.
+    let armedBtn = null;
+    let armedLabel = '';
+    function disarm() {
+      if (!armedBtn) return;
+      armedBtn.textContent = armedLabel;
+      armedBtn.classList.remove('btn--armed');
+      armedBtn = null;
+      armedLabel = '';
+    }
+    function addTwoStepConfirm(btn, confirmLabel, action) {
+      btn.addEventListener('click', async () => {
+        if (armedBtn !== btn) {
+          disarm();
+          armedBtn = btn;
+          armedLabel = btn.textContent;
+          btn.textContent = confirmLabel;
+          btn.classList.add('btn--armed');
+          flashSaved('Press again to confirm');
+          return;
+        }
+        disarm();
+        await action();
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') disarm();
+    });
+    document.addEventListener('click', (e) => {
+      if (armedBtn && e.target !== armedBtn) disarm();
     });
 
     // Master switch
@@ -146,7 +185,7 @@
     });
 
     // Utility buttons
-    document.getElementById('clearHistoryBtn').addEventListener('click', async () => {
+    addTwoStepConfirm(document.getElementById('clearHistoryBtn'), 'Confirm clear', async () => {
       await NC.Storage.clearCollectionHistory();
       flashSaved('History cleared');
     });
@@ -177,7 +216,7 @@
             renderConfig(cfg);
             flashSaved('Imported');
           } catch {
-            flashSaved('Invalid JSON');
+            flashSaved('Invalid file — choose a nextended settings export');
           }
         };
         reader.readAsText(file);
@@ -185,7 +224,7 @@
       input.click();
     });
 
-    document.getElementById('resetCfgBtn').addEventListener('click', async () => {
+    addTwoStepConfirm(document.getElementById('resetCfgBtn'), 'Confirm reset', async () => {
       cfg = await NC.Storage.resetConfig();
       renderConfig(cfg);
       flashSaved('Reset');

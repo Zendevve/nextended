@@ -3,28 +3,28 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>NexusCore</title>
+  <title>nextended</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <img src="../icons/icon32.png" alt="NexusCore" class="brand__icon">
+        <img src="../icons/icon32.png" alt="nextended" class="brand__icon">
         <div>
-          <div class="brand__name">NexusCore</div>
+          <div class="brand__name">nextended</div>
           <div class="brand__sub" id="pageStatus">Nexus Mods Toolkit</div>
         </div>
       </div>
       <label class="switch switch--master" title="Master Enable / Disable">
-        <input type="checkbox" id="masterToggle">
+        <input type="checkbox" id="masterToggle" aria-label="Enable or disable nextended">
         <span class="switch__track"></span>
       </label>
     </header>
 
-    <nav class="tabs" role="tablist">
-      <button type="button" class="tab tab--active" data-tab="modules">Modules</button>
-      <button type="button" class="tab" data-tab="settings">Settings</button>
+    <nav class="tabs">
+      <button type="button" class="tab tab--active" data-tab="modules" aria-pressed="true" aria-controls="tab-modules">Modules</button>
+      <button type="button" class="tab" data-tab="settings" aria-pressed="false" aria-controls="tab-settings">Settings</button>
     </nav>
 
     <!-- MODULES TAB -->
@@ -36,26 +36,26 @@
             <div class="card__desc">Skip countdowns, auto-download, skip requirements, & error recovery.</div>
           </div>
           <label class="switch">
-            <input type="checkbox" data-path="modules.instantDownload">
+            <input type="checkbox" data-path="modules.instantDownload" aria-label="Enable Instant Download">
             <span class="switch__track"></span>
           </label>
         </div>
         <div class="card__quick">
           <label class="chip">
             <input type="checkbox" data-path="instantDownload.autoStartDownload">
-            <span>Auto-Start</span>
+            <span>Auto-start</span>
           </label>
           <label class="chip">
             <input type="checkbox" data-path="instantDownload.autoCloseTab">
-            <span>Auto-Close Tab</span>
+            <span>Auto-close tab</span>
           </label>
           <label class="chip">
             <input type="checkbox" data-path="instantDownload.skipRequirements">
-            <span>Skip Reqs</span>
+            <span>Skip requirements</span>
           </label>
           <label class="chip">
             <input type="checkbox" data-path="instantDownload.overrideFileNames">
-            <span>Mod ID Name</span>
+            <span>Mod ID name</span>
           </label>
         </div>
       </div>
@@ -67,22 +67,22 @@
             <div class="card__desc">Restore archive tab links & unlock disabled/hidden archived mod files.</div>
           </div>
           <label class="switch">
-            <input type="checkbox" data-path="modules.archiveUnlocker">
+            <input type="checkbox" data-path="modules.archiveUnlocker" aria-label="Enable Archive Unlocker">
             <span class="switch__track"></span>
           </label>
         </div>
         <div class="card__quick">
           <label class="chip">
             <input type="checkbox" data-path="archiveUnlocker.showArchiveFooterLink">
-            <span>Archive Shortcut</span>
+            <span>Archive shortcut</span>
           </label>
           <label class="chip">
             <input type="checkbox" data-path="archiveUnlocker.forceUnlockDisabled">
-            <span>Force Disabled</span>
+            <span>Force disabled</span>
           </label>
           <label class="chip">
             <input type="checkbox" data-path="archiveUnlocker.skipUnsafeFiles">
-            <span>Guard Unsafe</span>
+            <span>Guard unsafe</span>
           </label>
         </div>
       </div>
@@ -94,7 +94,7 @@
             <div class="card__desc">One-click batch downloads, mod selector, & revision diffing on collections.</div>
           </div>
           <label class="switch">
-            <input type="checkbox" data-path="modules.collectionDownloader">
+            <input type="checkbox" data-path="modules.collectionDownloader" aria-label="Enable Collection Downloader">
             <span class="switch__track"></span>
           </label>
         </div>
@@ -103,7 +103,7 @@
             <span>Target:</span>
             <select data-path="collectionDownloader.downloadMethod">
               <option value="vortex">Mod Manager (NXM)</option>
-              <option value="browser">Browser Direct</option>
+              <option value="browser">Browser direct</option>
             </select>
           </label>
         </div>
@@ -173,8 +173,8 @@
         <label class="row">
           <span>Request transport</span>
           <select data-path="network.requestMethod">
-            <option value="fetch">In-Page Fetch (Best CF clearance)</option>
-            <option value="bg">Background Worker</option>
+            <option value="fetch">In-page fetch (best CF clearance)</option>
+            <option value="bg">Background worker</option>
           </select>
         </label>
         <label class="row">
@@ -208,7 +208,7 @@
       </div>
 
       <div class="actions-bar">
-        <button type="button" class="btn" id="clearHistoryBtn">Clear History</button>
+        <button type="button" class="btn" id="clearHistoryBtn">Clear history</button>
         <button type="button" class="btn" id="exportCfgBtn">Export</button>
         <button type="button" class="btn" id="importCfgBtn">Import</button>
         <button type="button" class="btn btn--danger" id="resetCfgBtn">Reset</button>
@@ -216,8 +216,8 @@
     </section>
 
     <footer class="footer">
-      <span>v1.0.0 · Clean-Room MV3</span>
-      <span id="saveIndicator">Synced</span>
+      <span id="versionFooter">v1.1.0 · Clean-Room MV3</span>
+      <span id="saveIndicator" aria-live="polite" aria-atomic="true">Synced</span>
     </footer>
   </div>
 
